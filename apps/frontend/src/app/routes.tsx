@@ -44,11 +44,13 @@ import { AssessmentReview } from "./screens/dean/records/AssessmentReview";
 import { SectionTeachers } from "./screens/dean/records/SectionTeachers";
 import { TeacherAssessments } from "./screens/dean/records/TeacherAssessments";
 import { ClassReports } from "./screens/dean/reports/ClassReports";
+import { ReportSummaries } from "./screens/dean/reports/ReportSummaries";
 import { ReportsHome } from "./screens/dean/reports/ReportsHome";
 import { TermControl } from "./screens/dean/terms/TermControl";
 import { TeacherAssignments } from "./screens/dean/teaching/TeacherAssignments";
 import { TeacherDetail } from "./screens/dean/teaching/TeacherDetail";
 import { MarksSheet } from "./screens/teacher/marks/MarksSheet";
+import { TeacherReportSummaries } from "./screens/teacher/ReportSummaries";
 
 // Accountant screens
 import { AccountantDashboard } from "./screens/accountant/AccountantDashboard";
@@ -222,6 +224,10 @@ export const router = createBrowserRouter([
         Component: ClassReports,
       },
       {
+        path: "dean/report-summaries",
+        Component: ReportSummaries,
+      },
+      {
         path: "teacher/marks",
         Component: function TeacherMarksHome() {
           return <Navigate to="/teacher/my-classes" replace />;
@@ -230,6 +236,10 @@ export const router = createBrowserRouter([
       {
         path: "teacher/marks/:id",
         Component: MarksSheet,
+      },
+      {
+        path: "teacher/report-summaries",
+        Component: TeacherReportSummaries,
       },
 
       // Accountant routes

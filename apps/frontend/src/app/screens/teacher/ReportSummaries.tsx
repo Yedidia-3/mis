@@ -1,0 +1,214 @@
+import { BookOpen, Loader2, Send } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { api } from "../../../lib/api";
+import { EmptyState, ErrorState, Loading, PageHeader } from "../../components/academic";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+
+interface SubjectRow {
+  subject_id: number; name: string; max: number;
+  marks_obtained: number; possible_marks: number; performance: number | null;
+}
+interface Lesson {
+  class_id: number; label: string; learners: number; average: number | null; subject: SubjectRow;
+}
+interface ClassTeacherClass {
+  class_id: number; label: string; learners: number; average: number | null;
+  bands: Record<string, number>; subjects: SubjectRow[]; read_only: boolean;
+}
+interface Band { key: string; label: string }
+interface Data {
+  academic_year: { id: number; name: string } | null;
+  term: { id: number; name: string } | null;
+  bands: Band[];
+  lessons: Lesson[];
+  class_teacher_classes: ClassTeacherClass[];
+}
+
+export function TeacherReportSummaries() {
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [focusClass, setFocusClass] = useState("all");
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      setData(await api.get<Data>("/api/v1/academics/summaries/mine"));
+    } catch (e: any) {
+      setError(e?.message ?? "Could not load your report summaries");
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const ask = async () => {
+    if (question.trim().length < 3) return;
+    setAsking(true);
+    try {
+      const res = await api.post<{ answer: string }>("/api/v1/academics/summaries/ask", { question: question.trim() });
+      setAnswer(res.answer);
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not answer");
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  if (error) return <div className="space-y-6"><PageHeader title="Report Summaries" /><ErrorState message={error} onRetry={load} /></div>;
+  if (!data) return <Loading />;
+
+  const classTeacher = focusClass === "all"
+    ? null
+    : data.class_teacher_classes.find((c) => String(c.class_id) === focusClass) ?? null;
+
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        title="Report Summaries"
+        subtitle={data.term
+          ? `Mid-term summaries for the lessons you record · ${data.term.name}`
+          : "Mid-term summaries for the lessons you record"}
+      />
+
+      {!data.lessons.length && !data.class_teacher_classes.length ? (
+        <EmptyState icon={<BookOpen size={44} />} title="No mid-term marks to summarise yet">
+          Summaries appear after you record and save marks for your assigned lessons.
+        </EmptyState>
+      ) : (
+        <>
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
+              Your courses
+            </h2>
+            <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+              <table className="w-full text-sm min-w-[640px]">
+                <thead>
+                  <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
+                    <th className="text-left px-3 py-3 font-medium">Class</th>
+                    <th className="text-left px-3 py-3 font-medium">Subject</th>
+                    <th className="text-right px-3 py-3 font-medium">Marks obtained</th>
+                    <th className="text-right px-3 py-3 font-medium">Possible marks</th>
+                    <th className="text-right px-3 py-3 font-medium">Performance (%)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.lessons.map((lesson) => (
+                    <tr key={`${lesson.class_id}-${lesson.subject.subject_id}`} className="border-t" style={{ borderColor: "var(--border)" }}>
+                      <td className="px-3 py-2 font-medium" style={{ color: "var(--dark-gray)" }}>{lesson.label}</td>
+                      <td className="px-3 py-2" style={{ color: "var(--dark-gray)" }}>{lesson.subject.name}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{lesson.subject.marks_obtained}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{lesson.subject.possible_marks}</td>
+                      <td className="px-3 py-2 text-right tabular-nums font-semibold">
+                        {lesson.subject.performance == null ? "—" : lesson.subject.performance.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {data.class_teacher_classes.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
+                    Class teacher view
+                  </h2>
+                  <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
+                    Read-only summary of every course in your class.
+                  </p>
+                </div>
+                <Select value={focusClass} onValueChange={setFocusClass}>
+                  <SelectTrigger className="w-full sm:w-52 bg-white"><SelectValue placeholder="Your class" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Choose class</SelectItem>
+                    {data.class_teacher_classes.map((c) => (
+                      <SelectItem key={c.class_id} value={String(c.class_id)}>{c.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {classTeacher && (
+                <div className="space-y-4">
+                  <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
+                          <th className="text-left px-3 py-3 font-medium">Subject</th>
+                          <th className="text-right px-3 py-3 font-medium">Marks obtained</th>
+                          <th className="text-right px-3 py-3 font-medium">Possible marks</th>
+                          <th className="text-right px-3 py-3 font-medium">Performance (%)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {classTeacher.subjects.map((s) => (
+                          <tr key={s.subject_id} className="border-t" style={{ borderColor: "var(--border)" }}>
+                            <td className="px-3 py-2 font-medium" style={{ color: "var(--dark-gray)" }}>{s.name}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{s.marks_obtained}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{s.possible_marks}</td>
+                            <td className="px-3 py-2 text-right tabular-nums font-semibold">
+                              {s.performance == null ? "—" : s.performance.toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="text-xs px-3 py-2" style={{ color: "var(--mid-gray)" }}>
+                      {classTeacher.label} · {classTeacher.learners} learners · average {classTeacher.average == null ? "—" : `${classTeacher.average}%`} · read only
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
+                          {data.bands.map((b) => <th key={b.key} className="px-2 py-3 font-medium text-center">{b.label}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          {data.bands.map((b) => (
+                            <td key={b.key} className="px-2 py-3 text-center tabular-nums font-semibold" style={{ color: "var(--dark-gray)" }}>
+                              {classTeacher.bands[b.key] ?? 0}
+                            </td>
+                          ))}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
+          Ask about your summary
+        </h2>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <Input value={question} onChange={(e) => setQuestion(e.target.value)}
+            placeholder="e.g. How is Mathematics doing in my classes?"
+            className="h-11" onKeyDown={(e) => { if (e.key === "Enter") ask(); }} />
+          <Button onClick={ask} disabled={asking || question.trim().length < 3}
+            style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>
+            {asking ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Send size={16} className="mr-1.5" />}
+            Ask
+          </Button>
+        </div>
+        {answer && (
+          <p className="text-sm rounded-xl border p-3 whitespace-pre-wrap" style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}>
+            {answer}
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}

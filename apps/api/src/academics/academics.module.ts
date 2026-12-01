@@ -29,6 +29,8 @@ import { RecordsController, ReportsController } from './records/records.controll
 import { RecordsService } from './records/records.service';
 import { RecordingService } from './records/recording.service';
 import { ReportsService } from './records/reports.service';
+import { SummaryController } from './records/summary.controller';
+import { SummaryService } from './records/summary.service';
 import { ShuffleController } from './shuffle/shuffle.controller';
 import { ShuffleService } from './shuffle/shuffle.service';
 import { TeachingController } from './teaching/teaching.controller';
@@ -47,12 +49,12 @@ import { TeachingService } from './teaching/teaching.service';
   controllers: [
     AcademicsController, ShuffleController,
     AssessmentsController, GradesController, TeachingController,
-    RecordsController, ReportsController,
+    RecordsController, ReportsController, SummaryController,
   ],
   providers: [
     AcademicsService, ExportService, ShuffleService,
     AssessmentsService, GradesService, TeachingService,
-    RecordsService, ReportsService, RecordingService,
+    RecordsService, ReportsService, RecordingService, SummaryService,
   ],
   exports: [AcademicsService, ExportService, AssessmentsService, GradesService, TeachingService],
 })

@@ -28,6 +28,8 @@ secret except `JWT_SECRET` and the database credentials.
 | `JWT_EXPIRES_IN` | `2h` | |
 | `FRONTEND_URL` | `https://mis.jerichoschool.ac.rw` | Comma-separate to allow several origins |
 | `RUN_MIGRATIONS` | `true` | Applies pending migrations on boot |
+| `OPENAI_API_KEY` | *(optional)* | Powers “Ask” on Report Summaries; without it the API answers from the same mid-term numbers |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Optional override when `OPENAI_API_KEY` is set |
 
 `SYNCHRONIZE_DB` must stay **unset**. It lets TypeORM drop columns to match the
 entities, which would destroy live records. Schema changes go through
