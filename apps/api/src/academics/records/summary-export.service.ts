@@ -69,7 +69,34 @@ export class SummaryExportService {
             : null,
         ].filter(Boolean) as string[][],
       ),
+      { text: 'Subject performance — whole school (mid-term)', style: 'h2', margin: [0, 14, 0, 6] },
+      this.table(
+        ['Subject', 'Marks obtained', 'Possible marks', 'Performance (%)', 'Classes'],
+        (data.subject_performance?.school ?? []).map((s: any) => [
+          s.name,
+          String(s.marks_obtained ?? 0),
+          String(s.possible_marks ?? 0),
+          s.performance == null ? '—' : Number(s.performance).toFixed(2),
+          String(s.classes ?? 0),
+        ]),
+      ),
     ];
+
+    for (const grade of data.subject_performance?.by_grade ?? []) {
+      content.push(
+        { text: `Subject performance — ${grade.grade_label}`, style: 'h2', margin: [0, 14, 0, 6] },
+        this.table(
+          ['Subject', 'Marks obtained', 'Possible marks', 'Performance (%)', 'Classes'],
+          (grade.subjects ?? []).map((s: any) => [
+            s.name,
+            String(s.marks_obtained ?? 0),
+            String(s.possible_marks ?? 0),
+            s.performance == null ? '—' : Number(s.performance).toFixed(2),
+            String(s.classes ?? 0),
+          ]),
+        ),
+      );
+    }
 
     for (const cls of data.classes ?? []) {
       content.push(
@@ -134,6 +161,19 @@ export class SummaryExportService {
       grades.addRow(['Whole school', data.whole_school.learners, data.whole_school.average]);
     }
 
+    const subjectSchool = workbook.addWorksheet('Subjects school');
+    this.styleHeader(subjectSchool, ['Subject', 'Marks obtained', 'Possible marks', 'Performance (%)', 'Classes']);
+    for (const s of data.subject_performance?.school ?? []) {
+      subjectSchool.addRow([s.name, s.marks_obtained, s.possible_marks, s.performance, s.classes]);
+    }
+    for (const grade of data.subject_performance?.by_grade ?? []) {
+      const sheet = workbook.addWorksheet(String(`Subj ${grade.grade}`).substring(0, 31));
+      this.styleHeader(sheet, ['Subject', 'Marks obtained', 'Possible marks', 'Performance (%)', 'Classes']);
+      for (const s of grade.subjects ?? []) {
+        sheet.addRow([s.name, s.marks_obtained, s.possible_marks, s.performance, s.classes]);
+      }
+    }
+
     for (const cls of data.classes ?? []) {
       const sheet = workbook.addWorksheet(String(cls.label).substring(0, 31));
       this.styleHeader(sheet, ['Subject', 'Marks obtained', 'Possible marks', 'Performance (%)']);
@@ -194,6 +234,22 @@ export class SummaryExportService {
       }
     }
 
+    if ((data.subject_performance?.subjects ?? []).length) {
+      content.push(
+        { text: 'Subject performance (your mid-term courses)', style: 'h2', margin: [0, 14, 0, 6] },
+        this.table(
+          ['Subject', 'Classes', 'Marks obtained', 'Possible marks', 'Performance (%)'],
+          (data.subject_performance.subjects ?? []).map((s: any) => [
+            s.name,
+            (s.class_labels ?? []).join(', ') || String(s.classes ?? 0),
+            String(s.marks_obtained ?? 0),
+            String(s.possible_marks ?? 0),
+            s.performance == null ? '—' : Number(s.performance).toFixed(2),
+          ]),
+        ),
+      );
+    }
+
     return this.render({
       content,
       pageOrientation: 'landscape',
@@ -243,6 +299,20 @@ export class SummaryExportService {
         sheet.addRow([]);
         sheet.addRow(data.bands.map((b: any) => b.label));
         sheet.addRow(data.bands.map((b: any) => cls.bands?.[b.key] ?? 0));
+      }
+    }
+
+    if ((data.subject_performance?.subjects ?? []).length) {
+      const sheet = workbook.addWorksheet('Subject performance');
+      this.styleHeader(sheet, ['Subject', 'Classes', 'Marks obtained', 'Possible marks', 'Performance (%)']);
+      for (const s of data.subject_performance.subjects) {
+        sheet.addRow([
+          s.name,
+          (s.class_labels ?? []).join(', ') || s.classes,
+          s.marks_obtained,
+          s.possible_marks,
+          s.performance,
+        ]);
       }
     }
 

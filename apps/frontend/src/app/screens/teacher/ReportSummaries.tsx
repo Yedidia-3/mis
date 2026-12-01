@@ -40,12 +40,21 @@ interface ClassTeacherClass {
   bands: Record<string, number>; subjects: SubjectRow[]; read_only: boolean;
 }
 interface Band { key: string; label: string }
+interface SubjectPerf {
+  code?: string; name: string; marks_obtained: number; possible_marks: number;
+  performance: number | null; classes: number; class_labels?: string[];
+}
 interface Data {
   academic_year: { id: number; name: string } | null;
   term: { id: number; name: string } | null;
   bands: Band[];
   lessons: Lesson[];
   class_teacher_classes: ClassTeacherClass[];
+  subject_performance?: {
+    subjects: SubjectPerf[];
+    weakest: SubjectPerf | null;
+    strongest: SubjectPerf | null;
+  };
 }
 
 export function TeacherReportSummaries() {
@@ -238,6 +247,58 @@ export function TeacherReportSummaries() {
               )}
             </section>
           )}
+
+          {(data.subject_performance?.subjects?.length ?? 0) > 0 && (
+            <section className="space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
+                  Subject performance
+                </h2>
+                <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
+                  Your mid-term courses combined by subject, weakest to strongest.
+                </p>
+              </div>
+              {(data.subject_performance?.weakest || data.subject_performance?.strongest) && (
+                <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
+                  {data.subject_performance?.weakest
+                    ? <>Weakest: <span className="font-semibold">{data.subject_performance.weakest.name}</span> ({data.subject_performance.weakest.performance?.toFixed(2)}%)</>
+                    : null}
+                  {data.subject_performance?.weakest && data.subject_performance?.strongest ? " · " : null}
+                  {data.subject_performance?.strongest
+                    ? <>Strongest: <span className="font-semibold">{data.subject_performance.strongest.name}</span> ({data.subject_performance.strongest.performance?.toFixed(2)}%)</>
+                    : null}
+                </p>
+              )}
+              <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+                <table className="w-full text-sm min-w-[640px]">
+                  <thead>
+                    <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
+                      <th className="text-left px-3 py-3 font-medium">Subject</th>
+                      <th className="text-left px-3 py-3 font-medium">Classes</th>
+                      <th className="text-right px-3 py-3 font-medium">Marks obtained</th>
+                      <th className="text-right px-3 py-3 font-medium">Possible marks</th>
+                      <th className="text-right px-3 py-3 font-medium">Performance (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.subject_performance!.subjects.map((s) => (
+                      <tr key={s.code || s.name} className="border-t" style={{ borderColor: "var(--border)" }}>
+                        <td className="px-3 py-2 font-medium" style={{ color: "var(--dark-gray)" }}>{s.name}</td>
+                        <td className="px-3 py-2" style={{ color: "var(--dark-gray)" }}>
+                          {(s.class_labels ?? []).join(", ") || s.classes}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{s.marks_obtained}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{s.possible_marks}</td>
+                        <td className="px-3 py-2 text-right tabular-nums font-semibold">
+                          {s.performance == null ? "—" : s.performance.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </>
       )}
 
@@ -247,7 +308,7 @@ export function TeacherReportSummaries() {
         </h2>
         <div className="flex flex-col sm:flex-row gap-2">
           <Input value={question} onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g. How is Mathematics doing in my classes?"
+            placeholder="e.g. Which of my subjects is weakest?"
             className="h-11" onKeyDown={(e) => { if (e.key === "Enter") ask(); }} />
           <Button onClick={ask} disabled={asking || question.trim().length < 3}
             style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>

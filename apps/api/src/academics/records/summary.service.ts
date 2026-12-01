@@ -31,7 +31,13 @@ export class SummaryService {
   async school(user: User, termId?: number) {
     this.assertDean(user);
     const ctx = await this.context(termId);
-    if (!ctx) return { academic_year: null, term: null, bands: PERFORMANCE_BANDS, by_grade: [], classes: [], grades: [], whole_school: null };
+    if (!ctx) {
+      return {
+        academic_year: null, term: null, bands: PERFORMANCE_BANDS,
+        by_grade: [], classes: [], grades: [], whole_school: null,
+        subject_performance: { by_grade: [], school: [], weakest: null, strongest: null },
+      };
+    }
 
     const classes = await this.primaryClasses(ctx.year.id);
     const built = await Promise.all(classes.map((cls) => this.buildClass(cls, ctx.term.id)));
@@ -44,7 +50,12 @@ export class SummaryService {
       throw new ForbiddenException('Report summaries are for teachers and the dean');
     }
     const ctx = await this.context(termId);
-    if (!ctx) return { academic_year: null, term: null, lessons: [], class_teacher_classes: [] };
+    if (!ctx) {
+      return {
+        academic_year: null, term: null, lessons: [], class_teacher_classes: [],
+        subject_performance: { subjects: [], weakest: null, strongest: null },
+      };
+    }
 
     const classes = await this.primaryClasses(ctx.year.id);
     const assignments: { class_id: number; subject_id: number; code: string; name: string }[] =
@@ -98,6 +109,7 @@ export class SummaryService {
       bands: PERFORMANCE_BANDS,
       lessons,
       class_teacher_classes: classTeacherClasses,
+      subject_performance: this.packTeacherSubjects(lessons),
     };
   }
 
@@ -342,6 +354,7 @@ export class SummaryService {
     const wholeLearners = grades.reduce((n, g) => n + g.learners, 0);
     const wholeWeighted = grades.reduce((n, g) => n + (g.average == null ? 0 : g.average * g.learners), 0);
     const wholeCounted = grades.reduce((n, g) => n + (g.average == null ? 0 : g.learners), 0);
+    const subjectPerformance = this.packSchoolSubjects(built, byGrade);
 
     return {
       academic_year: ctx.year,
@@ -363,27 +376,180 @@ export class SummaryService {
         learners: wholeLearners,
         average: wholeCounted ? Math.round((wholeWeighted / wholeCounted) * 100) / 100 : null,
       },
+      subject_performance: subjectPerformance,
+    };
+  }
+
+  /** Mid-term subject totals by grade and for the whole school. */
+  private packSchoolSubjects(
+    built: Awaited<ReturnType<SummaryService['buildClass']>>[],
+    byGrade: { year: number; grade: string; grade_label: string }[],
+  ) {
+    const byGradeSubjects = byGrade.map((grade) => {
+      const classes = built.filter((c) => c.year === grade.year);
+      const bag = new Map<string, {
+        code: string; name: string; marks_obtained: number; possible_marks: number; classes: number;
+      }>();
+      for (const cls of classes) {
+        for (const subject of cls.subjects) {
+          const key = subject.code || subject.name;
+          const row = bag.get(key) ?? {
+            code: subject.code,
+            name: subject.name,
+            marks_obtained: 0,
+            possible_marks: 0,
+            classes: 0,
+          };
+          row.marks_obtained += Number(subject.marks_obtained) || 0;
+          row.possible_marks += Number(subject.possible_marks) || 0;
+          row.classes += 1;
+          bag.set(key, row);
+        }
+      }
+      const subjects = [...bag.values()]
+        .map((row) => ({
+          code: row.code,
+          name: row.name,
+          marks_obtained: Math.round(row.marks_obtained * 100) / 100,
+          possible_marks: row.possible_marks,
+          performance: row.possible_marks > 0
+            ? Math.round((row.marks_obtained / row.possible_marks) * 10000) / 100
+            : null,
+          classes: row.classes,
+        }))
+        .sort((a, b) => (a.performance ?? -1) - (b.performance ?? -1));
+      const ranked = subjects.filter((s) => s.performance != null);
+      return {
+        grade: grade.grade,
+        grade_label: grade.grade_label,
+        year: grade.year,
+        subjects,
+        weakest: ranked[0] ?? null,
+        strongest: ranked.length ? ranked[ranked.length - 1] : null,
+      };
+    });
+
+    const schoolBag = new Map<string, {
+      code: string; name: string; marks_obtained: number; possible_marks: number; classes: number;
+    }>();
+    for (const grade of byGradeSubjects) {
+      for (const subject of grade.subjects) {
+        const key = subject.code || subject.name;
+        const row = schoolBag.get(key) ?? {
+          code: subject.code,
+          name: subject.name,
+          marks_obtained: 0,
+          possible_marks: 0,
+          classes: 0,
+        };
+        row.marks_obtained += subject.marks_obtained;
+        row.possible_marks += subject.possible_marks;
+        row.classes += subject.classes;
+        schoolBag.set(key, row);
+      }
+    }
+    const school = [...schoolBag.values()]
+      .map((row) => ({
+        code: row.code,
+        name: row.name,
+        marks_obtained: Math.round(row.marks_obtained * 100) / 100,
+        possible_marks: row.possible_marks,
+        performance: row.possible_marks > 0
+          ? Math.round((row.marks_obtained / row.possible_marks) * 10000) / 100
+          : null,
+        classes: row.classes,
+      }))
+      .sort((a, b) => (a.performance ?? -1) - (b.performance ?? -1));
+    const ranked = school.filter((s) => s.performance != null);
+
+    return {
+      by_grade: byGradeSubjects,
+      school,
+      weakest: ranked[0] ?? null,
+      strongest: ranked.length ? ranked[ranked.length - 1] : null,
+    };
+  }
+
+  /** Aggregate one teacher's recorded courses into subject performance. */
+  private packTeacherSubjects(lessons: {
+    class_id: number;
+    label: string;
+    learners: number;
+    subject: {
+      subject_id: number; code?: string; name: string;
+      marks_obtained: number; possible_marks: number; performance: number | null;
+    };
+  }[]) {
+    const bag = new Map<string, {
+      code: string; name: string; marks_obtained: number; possible_marks: number;
+      classes: number; class_labels: string[];
+    }>();
+    for (const lesson of lessons) {
+      const subject = lesson.subject;
+      const key = subject.code || String(subject.subject_id) || subject.name;
+      const row = bag.get(key) ?? {
+        code: subject.code ?? '',
+        name: subject.name,
+        marks_obtained: 0,
+        possible_marks: 0,
+        classes: 0,
+        class_labels: [],
+      };
+      row.marks_obtained += Number(subject.marks_obtained) || 0;
+      row.possible_marks += Number(subject.possible_marks) || 0;
+      row.classes += 1;
+      if (!row.class_labels.includes(lesson.label)) row.class_labels.push(lesson.label);
+      bag.set(key, row);
+    }
+    const subjects = [...bag.values()]
+      .map((row) => ({
+        code: row.code,
+        name: row.name,
+        marks_obtained: Math.round(row.marks_obtained * 100) / 100,
+        possible_marks: row.possible_marks,
+        performance: row.possible_marks > 0
+          ? Math.round((row.marks_obtained / row.possible_marks) * 10000) / 100
+          : null,
+        classes: row.classes,
+        class_labels: row.class_labels,
+      }))
+      .sort((a, b) => (a.performance ?? -1) - (b.performance ?? -1));
+    const ranked = subjects.filter((s) => s.performance != null);
+    return {
+      subjects,
+      weakest: ranked[0] ?? null,
+      strongest: ranked.length ? ranked[ranked.length - 1] : null,
     };
   }
 
   private factsForAsk(summary: any): string {
     if (!summary?.term) return 'No active term is open yet.';
     if (summary.whole_school) {
+      const sp = summary.subject_performance;
       const lines = [
-        `Academic year ${summary.academic_year?.name}, ${summary.term?.name}.`,
+        `Academic year ${summary.academic_year?.name}, ${summary.term?.name}. Mid-term only.`,
         `Whole school: ${summary.whole_school.learners} learners, average ${summary.whole_school.average ?? 'n/a'}%.`,
         ...((summary.grades ?? []).map((g: any) => `${g.grade_label}: ${g.learners} learners, average ${g.average ?? 'n/a'}%.`)),
         ...((summary.classes ?? []).slice(0, 40).map((c: any) => `${c.label}: ${c.learners} learners, average ${c.average ?? 'n/a'}%.`)),
-      ];
+        ...(sp?.school ?? []).map((s: any) =>
+          `Subject ${s.name}: ${s.performance ?? 'n/a'}% (${s.marks_obtained}/${s.possible_marks}).`),
+        sp?.weakest ? `Weakest subject overall: ${sp.weakest.name} at ${sp.weakest.performance}%.` : '',
+        sp?.strongest ? `Strongest subject overall: ${sp.strongest.name} at ${sp.strongest.performance}%.` : '',
+      ].filter(Boolean);
       return lines.join('\n');
     }
+    const sp = summary.subject_performance;
     const lines = [
-      `Academic year ${summary.academic_year?.name}, ${summary.term?.name}.`,
+      `Academic year ${summary.academic_year?.name}, ${summary.term?.name}. Mid-term only.`,
       ...((summary.lessons ?? []).map((l: any) =>
         `${l.label} ${l.subject.name}: obtained ${l.subject.marks_obtained} / ${l.subject.possible_marks} = ${l.subject.performance ?? 'n/a'}%.`)),
       ...((summary.class_teacher_classes ?? []).map((c: any) =>
         `Class teacher view ${c.label}: ${c.learners} learners, average ${c.average ?? 'n/a'}%.`)),
-    ];
+      ...(sp?.subjects ?? []).map((s: any) =>
+        `Your subject ${s.name}: ${s.performance ?? 'n/a'}% across ${s.classes} class(es).`),
+      sp?.weakest ? `Your weakest subject: ${sp.weakest.name} at ${sp.weakest.performance}%.` : '',
+      sp?.strongest ? `Your strongest subject: ${sp.strongest.name} at ${sp.strongest.performance}%.` : '',
+    ].filter(Boolean);
     return lines.join('\n') || 'No mid-term marks have been recorded for you yet.';
   }
 

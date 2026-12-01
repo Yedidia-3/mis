@@ -38,6 +38,14 @@ interface ClassRow {
   subjects: { name: string; marks_obtained: number; possible_marks: number; performance: number | null }[];
 }
 interface GradeAvg { grade_label: string; learners: number; average: number | null }
+interface SubjectPerf {
+  code?: string; name: string; marks_obtained: number; possible_marks: number;
+  performance: number | null; classes: number;
+}
+interface SubjectPerfGrade {
+  grade: string; grade_label: string; year: number; subjects: SubjectPerf[];
+  weakest: SubjectPerf | null; strongest: SubjectPerf | null;
+}
 interface Data {
   academic_year: { id: number; name: string } | null;
   term: { id: number; name: string } | null;
@@ -47,6 +55,12 @@ interface Data {
   classes: ClassRow[];
   grades: GradeAvg[];
   whole_school: { learners: number; average: number | null } | null;
+  subject_performance?: {
+    by_grade: SubjectPerfGrade[];
+    school: SubjectPerf[];
+    weakest: SubjectPerf | null;
+    strongest: SubjectPerf | null;
+  };
 }
 
 export function ReportSummaries() {
@@ -54,6 +68,7 @@ export function ReportSummaries() {
   const [error, setError] = useState<string | null>(null);
   const [termId, setTermId] = useState("");
   const [classId, setClassId] = useState("all");
+  const [subjectGrade, setSubjectGrade] = useState("school");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -118,6 +133,16 @@ export function ReportSummaries() {
 
   const selectedClass = classId === "all" ? null : data.classes.find((c) => String(c.class_id) === classId) ?? null;
   const bandKeys = data.bands.map((b) => b.key);
+  const subjectPerf = data.subject_performance;
+  const subjectRows = subjectGrade === "school"
+    ? subjectPerf?.school ?? []
+    : subjectPerf?.by_grade.find((g) => g.grade === subjectGrade)?.subjects ?? [];
+  const subjectFocus = subjectGrade === "school"
+    ? { weakest: subjectPerf?.weakest ?? null, strongest: subjectPerf?.strongest ?? null }
+    : {
+        weakest: subjectPerf?.by_grade.find((g) => g.grade === subjectGrade)?.weakest ?? null,
+        strongest: subjectPerf?.by_grade.find((g) => g.grade === subjectGrade)?.strongest ?? null,
+      };
 
   return (
     <div className="space-y-8">
@@ -304,12 +329,77 @@ export function ReportSummaries() {
       </section>
 
       <section className="space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
+              Subject performance
+            </h2>
+            <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
+              Mid-term subject totals ranked from weakest to strongest. End of term stays with CAMIS.
+            </p>
+          </div>
+          <Select value={subjectGrade} onValueChange={setSubjectGrade}>
+            <SelectTrigger className="w-full sm:w-52 bg-white"><SelectValue placeholder="Scope" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="school">Whole school</SelectItem>
+              {(subjectPerf?.by_grade ?? []).map((g) => (
+                <SelectItem key={g.grade} value={g.grade}>{g.grade_label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {(subjectFocus.weakest || subjectFocus.strongest) && (
+          <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
+            {subjectFocus.weakest
+              ? <>Weakest: <span className="font-semibold">{subjectFocus.weakest.name}</span> ({subjectFocus.weakest.performance?.toFixed(2)}%)</>
+              : null}
+            {subjectFocus.weakest && subjectFocus.strongest ? " · " : null}
+            {subjectFocus.strongest
+              ? <>Strongest: <span className="font-semibold">{subjectFocus.strongest.name}</span> ({subjectFocus.strongest.performance?.toFixed(2)}%)</>
+              : null}
+          </p>
+        )}
+        <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+          <table className="w-full text-sm">
+            <thead>
+              <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
+                <th className="text-left px-3 py-3 font-medium">Subject</th>
+                <th className="text-right px-3 py-3 font-medium">Marks obtained</th>
+                <th className="text-right px-3 py-3 font-medium">Possible marks</th>
+                <th className="text-right px-3 py-3 font-medium">Performance (%)</th>
+                <th className="text-right px-3 py-3 font-medium">Classes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {subjectRows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-4 text-sm" style={{ color: "var(--mid-gray)" }}>
+                    No subject marks recorded for this scope yet.
+                  </td>
+                </tr>
+              ) : subjectRows.map((s) => (
+                <tr key={s.code || s.name} className="border-t" style={{ borderColor: "var(--border)" }}>
+                  <td className="px-3 py-2 font-medium" style={{ color: "var(--dark-gray)" }}>{s.name}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{s.marks_obtained}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{s.possible_marks}</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-semibold">
+                    {s.performance == null ? "—" : s.performance.toFixed(2)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">{s.classes}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
           Ask about this summary
         </h2>
         <div className="flex flex-col sm:flex-row gap-2">
           <Input value={question} onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g. Which grade has the lowest average?"
+            placeholder="e.g. Which subject is weakest in Primary Five?"
             className="h-11" onKeyDown={(e) => { if (e.key === "Enter") ask(); }} />
           <Button onClick={ask} disabled={asking || question.trim().length < 3}
             style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>
