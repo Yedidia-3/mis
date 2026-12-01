@@ -1,11 +1,32 @@
-import { BookOpen, Loader2, Send } from "lucide-react";
+import { BookOpen, FileSpreadsheet, FileText, Loader2, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../../../lib/api";
+import { api, BASE_URL } from "../../../lib/api";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../components/academic";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+
+async function downloadSummary(path: string, fallbackName: string) {
+  const token = localStorage.getItem("token");
+  const clean = path.replace(/^\/?api\/v1\/?/, "/");
+  const res = await fetch(`${BASE_URL}${clean.startsWith("/") ? clean : `/${clean}`}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.message ?? `Download failed (${res.status})`);
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^"]+)"?/);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = match?.[1] ?? fallbackName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 interface SubjectRow {
   subject_id: number; name: string; max: number;
@@ -34,6 +55,7 @@ export function TeacherReportSummaries() {
   const [answer, setAnswer] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [focusClass, setFocusClass] = useState("all");
+  const [downloading, setDownloading] = useState<"pdf" | "xlsx" | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -58,12 +80,28 @@ export function TeacherReportSummaries() {
     }
   };
 
+  const download = async (format: "pdf" | "xlsx") => {
+    setDownloading(format);
+    try {
+      await downloadSummary(
+        `/academics/summaries/mine/export?format=${format}`,
+        `Jericho-my-report-summaries.${format}`,
+      );
+      toast.success(format === "pdf" ? "PDF download started" : "Excel download started");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not download");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
   if (error) return <div className="space-y-6"><PageHeader title="Report Summaries" /><ErrorState message={error} onRetry={load} /></div>;
   if (!data) return <Loading />;
 
   const classTeacher = focusClass === "all"
     ? null
     : data.class_teacher_classes.find((c) => String(c.class_id) === focusClass) ?? null;
+  const canDownload = data.lessons.length > 0 || data.class_teacher_classes.length > 0;
 
   return (
     <div className="space-y-8">
@@ -72,6 +110,20 @@ export function TeacherReportSummaries() {
         subtitle={data.term
           ? `Mid-term summaries for the lessons you record · ${data.term.name}`
           : "Mid-term summaries for the lessons you record"}
+        actions={
+          canDownload ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={!!downloading} onClick={() => download("pdf")}>
+                {downloading === "pdf" ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileText size={16} className="mr-1.5" />}
+                PDF
+              </Button>
+              <Button variant="outline" disabled={!!downloading} onClick={() => download("xlsx")}>
+                {downloading === "xlsx" ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileSpreadsheet size={16} className="mr-1.5" />}
+                Excel
+              </Button>
+            </div>
+          ) : undefined
+        }
       />
 
       {!data.lessons.length && !data.class_teacher_classes.length ? (

@@ -1,11 +1,32 @@
-import { Loader2, Send } from "lucide-react";
+import { FileSpreadsheet, FileText, Loader2, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../../../../lib/api";
+import { api, BASE_URL } from "../../../../lib/api";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../../components/academic";
 import { Button } from "../../../components/ui/button";
 import { Input } from "../../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../components/ui/select";
+
+async function downloadSummary(path: string, fallbackName: string) {
+  const token = localStorage.getItem("token");
+  const clean = path.replace(/^\/?api\/v1\/?/, "/");
+  const res = await fetch(`${BASE_URL}${clean.startsWith("/") ? clean : `/${clean}`}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.message ?? `Download failed (${res.status})`);
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^"]+)"?/);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = match?.[1] ?? fallbackName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 interface Band { key: string; label: string }
 interface GradeBandRow {
@@ -36,6 +57,7 @@ export function ReportSummaries() {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [downloading, setDownloading] = useState<"pdf" | "xlsx" | null>(null);
 
   const load = useCallback(async (nextTerm?: string) => {
     setError(null);
@@ -66,6 +88,23 @@ export function ReportSummaries() {
     }
   };
 
+  const download = async (format: "pdf" | "xlsx") => {
+    setDownloading(format);
+    try {
+      const q = new URLSearchParams({ format });
+      if (termId) q.set("term_id", termId);
+      await downloadSummary(
+        `/academics/summaries/school/export?${q}`,
+        `Jericho-report-summaries.${format}`,
+      );
+      toast.success(format === "pdf" ? "PDF download started" : "Excel download started");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not download");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
   if (error) return <div className="space-y-6"><PageHeader title="Report Summaries" /><ErrorState message={error} onRetry={() => load(termId)} /></div>;
   if (!data) return <Loading />;
   if (!data.academic_year) {
@@ -86,18 +125,28 @@ export function ReportSummaries() {
         title="Report Summaries"
         subtitle={`Distribution of learners according to performance bands · ${data.academic_year.name}${data.term ? ` · ${data.term.name}` : ""}`}
         actions={
-          data.terms?.length ? (
-            <Select value={termId} onValueChange={(v) => { setTermId(v); load(v); }}>
-              <SelectTrigger className="w-48 bg-white"><SelectValue placeholder="Term" /></SelectTrigger>
-              <SelectContent>
-                {data.terms.map((t) => (
-                  <SelectItem key={t.id} value={String(t.id)}>
-                    {t.name}{t.status === "active" ? " (current)" : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {data.terms?.length ? (
+              <Select value={termId} onValueChange={(v) => { setTermId(v); load(v); }}>
+                <SelectTrigger className="w-48 bg-white"><SelectValue placeholder="Term" /></SelectTrigger>
+                <SelectContent>
+                  {data.terms.map((t) => (
+                    <SelectItem key={t.id} value={String(t.id)}>
+                      {t.name}{t.status === "active" ? " (current)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+            <Button variant="outline" disabled={!!downloading} onClick={() => download("pdf")}>
+              {downloading === "pdf" ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileText size={16} className="mr-1.5" />}
+              PDF
+            </Button>
+            <Button variant="outline" disabled={!!downloading} onClick={() => download("xlsx")}>
+              {downloading === "xlsx" ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileSpreadsheet size={16} className="mr-1.5" />}
+              Excel
+            </Button>
+          </div>
         }
       />
 

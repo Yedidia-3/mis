@@ -30,6 +30,7 @@ import { RecordsService } from './records/records.service';
 import { RecordingService } from './records/recording.service';
 import { ReportsService } from './records/reports.service';
 import { SummaryController } from './records/summary.controller';
+import { SummaryExportService } from './records/summary-export.service';
 import { SummaryService } from './records/summary.service';
 import { ShuffleController } from './shuffle/shuffle.controller';
 import { ShuffleService } from './shuffle/shuffle.service';
@@ -54,7 +55,7 @@ import { TeachingService } from './teaching/teaching.service';
   providers: [
     AcademicsService, ExportService, ShuffleService,
     AssessmentsService, GradesService, TeachingService,
-    RecordsService, ReportsService, RecordingService, SummaryService,
+    RecordsService, ReportsService, RecordingService, SummaryService, SummaryExportService,
   ],
   exports: [AcademicsService, ExportService, AssessmentsService, GradesService, TeachingService],
 })

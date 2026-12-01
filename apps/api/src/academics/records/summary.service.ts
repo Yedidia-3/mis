@@ -135,8 +135,9 @@ export class SummaryService {
   }
 
   /**
-   * Small questions about the mid-term summary. Uses OPENAI_API_KEY when set on
-   * the API host; otherwise answers from the same numbers the tables show.
+   * Small questions about the mid-term summary. Uses NVIDIA_API_KEY when set on
+   * the API host (NVIDIA Integrate / NIM, OpenAI-compatible); otherwise answers
+   * from the same numbers the tables show.
    */
   async ask(user: User, question: string, termId?: number) {
     const q = (question ?? '').trim();
@@ -148,13 +149,13 @@ export class SummaryService {
       : await this.mine(user, termId);
 
     const facts = this.factsForAsk(summary);
-    const key = (process.env.OPENAI_API_KEY ?? '').trim();
+    const key = (process.env.NVIDIA_API_KEY ?? '').trim();
     if (key) {
       try {
-        const answer = await this.askOpenAi(key, q, facts);
+        const answer = await this.askNvidia(key, q, facts);
         return { answer, source: 'ai' as const, term: summary.term, academic_year: summary.academic_year };
       } catch (error) {
-        this.logger.warn(`AI summary ask failed; using local answer. ${error instanceof Error ? error.message : error}`);
+        this.logger.warn(`NVIDIA summary ask failed; using local answer. ${error instanceof Error ? error.message : error}`);
       }
     }
     return {
@@ -398,16 +399,20 @@ export class SummaryService {
     return `From the mid-term summary:\n${lines.slice(0, 8).join('\n')}`;
   }
 
-  private async askOpenAi(apiKey: string, question: string, facts: string): Promise<string> {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+  private async askNvidia(apiKey: string, question: string, facts: string): Promise<string> {
+    const base = (process.env.NVIDIA_API_BASE ?? 'https://integrate.api.nvidia.com/v1').replace(/\/+$/, '');
+    const model = process.env.NVIDIA_MODEL || 'google/gemma-3-4b-it';
+    const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        Accept: 'application/json',
       },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        model,
         temperature: 0.2,
+        max_tokens: 400,
         messages: [
           {
             role: 'system',
@@ -420,7 +425,7 @@ export class SummaryService {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`OpenAI ${res.status}: ${text.slice(0, 200)}`);
+      throw new Error(`NVIDIA ${res.status}: ${text.slice(0, 200)}`);
     }
     const body: any = await res.json();
     const answer = body?.choices?.[0]?.message?.content?.trim();
