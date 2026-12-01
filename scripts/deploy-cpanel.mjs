@@ -94,6 +94,63 @@ try {
     await sftp.put(Buffer.from(roster), `${home}/api.jerichoschool.ac.rw/staff-roster.json`);
     console.log('Uploaded staff roster');
   }
+
+  // Merge optional AI Ask vars into the API .env without wiping other keys.
+  // Prefer explicit env; otherwise read repo Actions variables with GITHUB_TOKEN.
+  let nvidiaKey = (process.env.NVIDIA_API_KEY ?? '').trim();
+  let model = (process.env.NVIDIA_MODEL ?? '').trim();
+  if (!nvidiaKey && process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
+    try {
+      const headers = {
+        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      };
+      const keyRes = await fetch(
+        `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/variables/NVIDIA_API_KEY`,
+        { headers },
+      );
+      if (keyRes.ok) {
+        const body = await keyRes.json();
+        nvidiaKey = String(body?.value ?? '').trim();
+      }
+      if (!model) {
+        const modelRes = await fetch(
+          `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/variables/NVIDIA_MODEL`,
+          { headers },
+        );
+        if (modelRes.ok) {
+          const body = await modelRes.json();
+          model = String(body?.value ?? '').trim();
+        }
+      }
+    } catch (error) {
+      console.log(`Could not read NVIDIA Actions variables: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  if (!model) model = 'nvidia/nemotron-3.5-bolt-e4b';
+  if (nvidiaKey) {
+    const envRemote = `${home}/api.jerichoschool.ac.rw/.env`;
+    let existing = '';
+    try { existing = (await sftp.get(envRemote)).toString('utf8'); } catch { /* first write */ }
+    const keep = existing
+      .split(/\r?\n/)
+      .filter((line) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) return true;
+        const key = trimmed.split('=', 1)[0];
+        return key !== 'NVIDIA_API_KEY' && key !== 'NVIDIA_API_BASE' && key !== 'NVIDIA_MODEL';
+      });
+    const base = (process.env.NVIDIA_API_BASE ?? 'https://integrate.api.nvidia.com/v1').trim();
+    keep.push(`NVIDIA_API_KEY=${nvidiaKey}`);
+    keep.push(`NVIDIA_API_BASE=${base}`);
+    keep.push(`NVIDIA_MODEL=${model}`);
+    const body = `${keep.filter((line, i, arr) => !(line === '' && arr[i - 1] === '')).join('\n').replace(/\n*$/, '')}\n`;
+    await sftp.put(Buffer.from(body), envRemote);
+    await sftp.put(Buffer.from(`${nvidiaKey}\n`), `${home}/api.jerichoschool.ac.rw/.nvidia_api_key`);
+    console.log('Updated API .env with NVIDIA_API_KEY');
+  }
+
   await sftp.put(
     Buffer.from(`${new Date().toISOString()}\n`),
     `${home}/api.jerichoschool.ac.rw/tmp/restart.txt`,

@@ -30,7 +30,7 @@ secret except `JWT_SECRET` and the database credentials.
 | `RUN_MIGRATIONS` | `true` | Applies pending migrations on boot |
 | `NVIDIA_API_KEY` | *(optional)* | Powers “Ask” on Report Summaries via NVIDIA Integrate; without it the API answers from the same mid-term numbers |
 | `NVIDIA_API_BASE` | `https://integrate.api.nvidia.com/v1` | Optional override |
-| `NVIDIA_MODEL` | `google/gemma-3-4b-it` | Optional chat model when `NVIDIA_API_KEY` is set |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-bolt-e4b` | Optional chat model when `NVIDIA_API_KEY` is set |
 
 `SYNCHRONIZE_DB` must stay **unset**. It lets TypeORM drop columns to match the
 entities, which would destroy live records. Schema changes go through

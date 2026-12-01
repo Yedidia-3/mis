@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -149,7 +151,7 @@ export class SummaryService {
       : await this.mine(user, termId);
 
     const facts = this.factsForAsk(summary);
-    const key = (process.env.NVIDIA_API_KEY ?? '').trim();
+    const key = this.nvidiaApiKey();
     if (key) {
       try {
         const answer = await this.askNvidia(key, q, facts);
@@ -399,9 +401,24 @@ export class SummaryService {
     return `From the mid-term summary:\n${lines.slice(0, 8).join('\n')}`;
   }
 
+  private nvidiaApiKey(): string {
+    const fromEnv = (process.env.NVIDIA_API_KEY ?? '').trim();
+    if (fromEnv) return fromEnv;
+    for (const file of [join(process.cwd(), '.nvidia_api_key'), join(process.cwd(), 'nvidia.secret')]) {
+      try {
+        if (!existsSync(file)) continue;
+        const value = readFileSync(file, 'utf8').trim();
+        if (value) return value;
+      } catch {
+        /* ignore missing optional secret file */
+      }
+    }
+    return '';
+  }
+
   private async askNvidia(apiKey: string, question: string, facts: string): Promise<string> {
     const base = (process.env.NVIDIA_API_BASE ?? 'https://integrate.api.nvidia.com/v1').replace(/\/+$/, '');
-    const model = process.env.NVIDIA_MODEL || 'google/gemma-3-4b-it';
+    const model = process.env.NVIDIA_MODEL || 'nvidia/nemotron-3.5-bolt-e4b';
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: {
