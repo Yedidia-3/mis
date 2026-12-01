@@ -96,39 +96,8 @@ try {
   }
 
   // Merge optional AI Ask vars into the API .env without wiping other keys.
-  // Prefer explicit env; otherwise read repo Actions variables with GITHUB_TOKEN.
-  let nvidiaKey = (process.env.NVIDIA_API_KEY ?? '').trim();
-  let model = (process.env.NVIDIA_MODEL ?? '').trim();
-  if (!nvidiaKey && process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
-    try {
-      const headers = {
-        Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      };
-      const keyRes = await fetch(
-        `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/variables/NVIDIA_API_KEY`,
-        { headers },
-      );
-      if (keyRes.ok) {
-        const body = await keyRes.json();
-        nvidiaKey = String(body?.value ?? '').trim();
-      }
-      if (!model) {
-        const modelRes = await fetch(
-          `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/variables/NVIDIA_MODEL`,
-          { headers },
-        );
-        if (modelRes.ok) {
-          const body = await modelRes.json();
-          model = String(body?.value ?? '').trim();
-        }
-      }
-    } catch (error) {
-      console.log(`Could not read NVIDIA Actions variables: ${error instanceof Error ? error.message : error}`);
-    }
-  }
-  if (!model) model = 'nvidia/nemotron-3.5-bolt-e4b';
+  // Pass NVIDIA_API_KEY into this step (GitHub secret) to install it on cPanel.
+  const nvidiaKey = (process.env.NVIDIA_API_KEY ?? '').trim();
   if (nvidiaKey) {
     const envRemote = `${home}/api.jerichoschool.ac.rw/.env`;
     let existing = '';
@@ -141,6 +110,7 @@ try {
         const key = trimmed.split('=', 1)[0];
         return key !== 'NVIDIA_API_KEY' && key !== 'NVIDIA_API_BASE' && key !== 'NVIDIA_MODEL';
       });
+    const model = (process.env.NVIDIA_MODEL ?? 'nvidia/nemotron-3.5-bolt-e4b').trim();
     const base = (process.env.NVIDIA_API_BASE ?? 'https://integrate.api.nvidia.com/v1').trim();
     keep.push(`NVIDIA_API_KEY=${nvidiaKey}`);
     keep.push(`NVIDIA_API_BASE=${base}`);
