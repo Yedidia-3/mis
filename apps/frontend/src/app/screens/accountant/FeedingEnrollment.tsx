@@ -40,6 +40,14 @@ interface Enrollment {
 
 // Timezone-safe: parse YYYY-MM-DD as a LOCAL date (not UTC) so the expiry
 // stays in sync with the exact date the accountant picked.
+/** School feeding ticks start on the 7th of the current month. The accountant can change the day. */
+function defaultFeedingDate(): string {
+  const now = new Date();
+  const yy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  return `${yy}-${mm}-07`;
+}
+
 function addMonths(dateStr: string, months: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1 + months, d);
@@ -234,7 +242,7 @@ export function FeedingEnrollment() {
         e, key, meal,
         label: `${e.student?.name ?? ''} · Month ${month} ${meal === 'B' ? 'Breakfast' : 'Lunch'}`,
       });
-      setPayDate(new Date().toISOString().split('T')[0]);
+      setPayDate(defaultFeedingDate());
       setPayMonths("1");
       setPayKind("full");
       setAmountPaid("");
@@ -558,6 +566,9 @@ export function FeedingEnrollment() {
               <Label>Payment Date</Label>
               <Input type="date" value={payDate} onChange={e => setPayDate(e.target.value)}
                 className="mt-2 h-11" />
+              <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
+                Defaults to the 7th. Change it if this payment was on another day.
+              </p>
             </div>
             <div>
               <Label>Duration</Label>

@@ -51,6 +51,7 @@ const navItems = {
     { icon: GraduationCap,   label: "Students",      path: "/students" },
     { icon: FileText,        label: "Audit Log",     path: "/admin/audit-log" },
     { icon: GraduationCap,   label: "Academic Year", path: "/admin/academic-year" },
+    { icon: CalendarRange,   label: "Terms",         path: "/terms" },
   ],
   dean: [
     { icon: LayoutDashboard, label: "Dashboard",    path: "/dean/dashboard" },
@@ -70,6 +71,7 @@ const navItems = {
     { icon: ClipboardCheck,  label: "Pending Approvals", path: "/principal/approvals" },
     { icon: GraduationCap,   label: "P-Levels",          path: "/principal/p-levels" },
     { icon: Users,           label: "Students",          path: "/students" },
+    { icon: CalendarRange,   label: "Terms",             path: "/terms" },
   ],
   teacher: [
     { icon: LayoutDashboard, label: "Dashboard",          path: "/teacher/dashboard" },
@@ -77,6 +79,7 @@ const navItems = {
     { icon: BarChart3,       label: "Report Summaries",   path: "/teacher/report-summaries" },
     { icon: Users,           label: "Students",           path: "/students" },
     { icon: ClipboardCheck,  label: "Attendance History", path: "/teacher/attendance-history" },
+    { icon: CalendarRange,   label: "Terms",              path: "/terms" },
   ],
   accountant: [
     { icon: LayoutDashboard, label: "Dashboard",   path: "/accountant/dashboard" },
@@ -85,6 +88,7 @@ const navItems = {
     { icon: DollarSign,      label: "Enrollments", path: "/accountant/enrollment" },
     { icon: Settings,        label: "Zones",       path: "/accountant/zones" },
     { icon: FileText,        label: "Communiqué",  path: "/accountant/communique" },
+    { icon: CalendarRange,   label: "Terms",       path: "/terms" },
   ],
 };
 
@@ -206,6 +210,41 @@ function SidebarUser({ user, role, initials }: SidebarUserProps) {
   );
 }
 
+function TermChip({ role }: { role: string }) {
+  const navigate = useNavigate();
+  const [label, setLabel] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get<{ current_term_id: number | null; terms: { id: number; name: string; status: string }[] }>(
+      "/api/v1/academics/assessments/terms/overview",
+    ).then((res) => {
+      if (cancelled) return;
+      const current = res.terms?.find((t) => t.id === res.current_term_id) ?? null;
+      setOpen(!!current);
+      setLabel(current ? current.name : "No open term");
+    }).catch(() => { if (!cancelled) setLabel(null); });
+    return () => { cancelled = true; };
+  }, []);
+
+  if (!label) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => navigate(role === "dean" ? "/dean/terms" : "/terms")}
+      className="hidden sm:inline-flex items-center max-w-[180px] truncate rounded-full px-2.5 py-1 text-xs font-medium"
+      style={{
+        backgroundColor: open ? "color-mix(in srgb, var(--success-green) 14%, white)" : "var(--light-gray)",
+        color: open ? "var(--success-green)" : "var(--mid-gray)",
+      }}
+      title={open ? `Operating term: ${label}` : "No term is open"}
+    >
+      {label}
+    </button>
+  );
+}
+
 export function AuthLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -316,6 +355,7 @@ export function AuthLayout() {
             <h1 className="text-base md:text-xl font-semibold tracking-[-0.018em] truncate" style={{ color: "var(--dark-gray)" }}>
               {pageTitle}
             </h1>
+            <TermChip role={user.role} />
           </div>
 
           <div className="flex items-center gap-2 md:gap-3 flex-shrink-0">

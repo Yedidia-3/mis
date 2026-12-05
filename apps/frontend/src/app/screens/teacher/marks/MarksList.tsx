@@ -67,7 +67,7 @@ export function MarksList() {
       const res = await api.get<Payload>(`/api/v1/academics/assessments/recording-sheet${q.size ? `?${q}` : ""}`);
       setData(res);
       const cls = nextClass || (res.classes[0] ? String(res.classes[0].id) : "");
-      const term = nextTerm || (res.current_term_id ? String(res.current_term_id) : res.terms[0] ? String(res.terms[0].id) : "");
+      const term = nextTerm || (res.current_term_id ? String(res.current_term_id) : "");
       if (!nextClass && cls) {
         setClassId(cls);
         setTermId(term);
@@ -172,7 +172,7 @@ export function MarksList() {
                 {data.classes.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Select value={termId} onValueChange={(v) => { setTermId(v); load(classId, v); }}>
+            <Select value={termId || undefined} onValueChange={(v) => { setTermId(v); load(classId, v); }}>
               <SelectTrigger className="w-full sm:w-56 bg-white" aria-label="Term"><SelectValue placeholder="Term" /></SelectTrigger>
               <SelectContent>
                 {data.terms.map((t) => (
@@ -194,6 +194,10 @@ export function MarksList() {
           {!data.terms.length ? (
             <EmptyState icon={<Save size={44} />} title="No term yet">
               The dean sets up the terms, then opens the current one, before marks can be recorded.
+            </EmptyState>
+          ) : !data.current_term_id && !sheet ? (
+            <EmptyState icon={<Save size={44} />} title="No term is open">
+              New recordings start when the dean opens a term. Pick a closed term above to read the marks that closed with it.
             </EmptyState>
           ) : !sheet ? <Loading /> : sheet.students.length === 0 ? (
             <EmptyState icon={<Save size={44} />} title="This class has no pupils" />

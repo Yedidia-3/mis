@@ -200,13 +200,13 @@ function ConfirmAction({ action, onClose, onDone }: { action: Action | null; onC
   const copy = {
     open: {
       title: `Open ${term.name}?`,
-      body: `${term.name} becomes the current term. Teachers' new assessments go into it automatically, and everyone is notified.`,
+      body: `${term.name} becomes the current term. New recordings go into it and start empty. Everyone can see that this term is open.`,
       ack: "",
       cta: "Open term",
     },
     close: {
       title: `Close ${term.name}?`,
-      body: `Teachers can no longer add, edit or delete marks in ${term.name}. ${term.submitted} submitted assessment${term.submitted === 1 ? "" : "s"} become final for reports.`,
+      body: `Teachers can no longer add or change recordings in ${term.name}. Those marks stay with this term. The next term you open starts empty for new recordings.`,
       ack: `${term.drafts} assessment${term.drafts === 1 ? " is" : "s are"} still in draft. ${term.drafts === 1 ? "It" : "They"} will be locked and left off report cards.`,
       cta: "Close term",
     },

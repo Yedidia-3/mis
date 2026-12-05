@@ -7,6 +7,7 @@ import { NotFoundScreen } from "./screens/shared/NotFoundScreen";
 import { NotificationCenter } from "./screens/shared/NotificationCenter";
 import { ProfileSettings } from "./screens/shared/ProfileSettings";
 import { StudentManagement } from "./screens/shared/StudentManagement";
+import { TermStatus } from "./screens/shared/TermStatus";
 import { UnauthorizedScreen } from "./screens/shared/UnauthorizedScreen";
 
 // Super Admin screens
@@ -198,6 +199,10 @@ export const router = createBrowserRouter([
       {
         path: "dean/terms",
         Component: TermControl,
+      },
+      {
+        path: "terms",
+        Component: TermStatus,
       },
       {
         path: "dean/academic-records",

@@ -283,8 +283,8 @@ export class AssessmentsService {
   private async announceTerm(message: string, type: 'info' | 'warning') {
     await Promise.all([
       this.notificationsService.notifyRoles(['dean'], message, type, '/dean/terms'),
-      this.notificationsService.notifyRoles(['teacher'], message, type, '/teacher/marks'),
-      this.notificationsService.notifyRoles(['principal'], message, type),
+      this.notificationsService.notifyRoles(['teacher'], message, type, '/terms'),
+      this.notificationsService.notifyRoles(['principal', 'accountant', 'super_admin'], message, type, '/terms'),
     ]);
   }
 

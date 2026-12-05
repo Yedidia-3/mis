@@ -41,7 +41,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
   const applySheet = (res: Payload, keepSubject?: string) => {
     setData(res);
     const term = (res.sheet?.term?.id ? String(res.sheet.term.id) : "")
-      || (res.current_term_id ? String(res.current_term_id) : res.terms[0] ? String(res.terms[0].id) : "");
+      || (res.current_term_id ? String(res.current_term_id) : "");
     setTermId(term);
     const subjects = res.sheet?.mode === "midterm" ? res.sheet.subjects ?? [] : [];
     const chosen = subjects.some((s) => String(s.id) === keepSubject) ? keepSubject!
@@ -199,6 +199,25 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
       <EmptyState icon={<Save size={44} />} title="No term yet">
         The dean opens the current term before mid-term marks can be recorded.
       </EmptyState>
+    );
+  }
+  if (!data.current_term_id && !sheet) {
+    return (
+      <div className="space-y-4">
+        <Select value={termId || undefined} onValueChange={(v) => load(v, subjectId)}>
+          <SelectTrigger className="w-full sm:w-64 bg-white" aria-label="Term"><SelectValue placeholder="Read a closed term" /></SelectTrigger>
+          <SelectContent>
+            {data.terms.map((term) => (
+              <SelectItem key={term.id} value={String(term.id)}>
+                {term.name}{term.status === "closed" ? " (closed)" : term.status === "active" ? " (current)" : " (not open)"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <EmptyState icon={<Save size={44} />} title="No term is open">
+          New recordings wait for the dean to open a term. Choose a closed term above to read the marks that closed with it.
+        </EmptyState>
+      </div>
     );
   }
   if (!sheet?.subjects?.length) {

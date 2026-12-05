@@ -69,7 +69,7 @@ export class AssessmentsController {
   }
 
   @Get('terms/overview')
-  @Roles('dean', 'principal', 'super_admin')
+  @Roles('dean', 'principal', 'teacher', 'accountant', 'super_admin')
   termsOverview(@Query() query: TermsOverviewQueryDto) {
     return this.assessmentsService.termsOverview(query.academic_year_id);
   }
