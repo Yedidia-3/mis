@@ -13,6 +13,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { FeedingProfileDialog } from "./FeedingProfile";
 
 interface PaymentCell {
   paid_on: string;
@@ -31,9 +32,12 @@ interface Enrollment {
   id: number;
   student_id: number;
   payments: Record<string, PaymentCell>;
+  term?: { id: number; name: string; status: string } | null;
   student: {
     id: number;
     name: string;
+    student_id_number?: string | null;
+    photo?: string | null;
     current_class: { id: number; name: string; p_level: { id: number; name: string } | null } | null;
   } | null;
 }
@@ -120,14 +124,21 @@ export function FeedingEnrollment() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [profileId, setProfileId] = useState<number | null>(null);
+  const [termName, setTermName] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [res, priceRes] = await Promise.all([
+      const [res, priceRes, termsRes] = await Promise.all([
         api.get<any>('/api/v1/accountant/enrollments?type=feeding'),
         api.get<FeedingPrices>('/api/v1/accountant/feeding-prices').catch(() => ({ breakfast: 0, lunch: 0 })),
+        api.get<{ current_term_id: number | null; terms: { id: number; name: string }[] }>('/api/v1/academics/assessments/terms/overview').catch(() => null),
       ]);
-      setEnrollments(Array.isArray(res) ? res : res.data ?? []);
+      const list = Array.isArray(res) ? res : res.data ?? [];
+      setEnrollments(list);
+      const fromList = list.find((row: Enrollment) => row.term?.name)?.term?.name ?? null;
+      const fromOverview = termsRes?.terms?.find((t) => t.id === termsRes.current_term_id)?.name ?? null;
+      setTermName(fromList ?? fromOverview);
       const nextPrices = {
         breakfast: Number(priceRes?.breakfast) || 0,
         lunch: Number(priceRes?.lunch) || 0,
@@ -227,6 +238,10 @@ export function FeedingEnrollment() {
   };
 
   const onToggle = (e: Enrollment, month: number, meal: "B" | "L") => {
+    if (!termName) {
+      toast.error("Open a term before recording a feeding payment.");
+      return;
+    }
     const key = `${month}${meal}`;
     if (e.payments?.[key]) {
       const next = { ...e.payments };
@@ -340,7 +355,7 @@ export function FeedingEnrollment() {
           </Button>
           <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>School Feeding</h1>
           <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-            Use the Select column to choose students, then Remove selected. Breakfast (B) and Lunch (L) ticks record payments from the prices below.
+            Click a student's name for their profile. Breakfast and lunch months belong to the open term only.
           </p>
         </div>
         <div className="flex gap-2">
@@ -404,6 +419,16 @@ export function FeedingEnrollment() {
           </Card>
         ))}
       </div>
+
+      <Card style={{ borderColor: "var(--border)" }}>
+        <CardContent className="p-4">
+          <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
+            {termName
+              ? `Payment months on this page, and on each student profile, are for ${termName} only. Closing the term keeps them with it. The next term starts with an empty grid.`
+              : "No term is open. Month-by-month feeding payments appear only for the current term, so ticks stay locked until the dean opens one."}
+          </p>
+        </CardContent>
+      </Card>
 
       <Card style={{ borderColor: "var(--border)" }}>
         <CardContent className="p-6">
@@ -489,8 +514,13 @@ export function FeedingEnrollment() {
                         <Checkbox checked={selectedIds.includes(e.id)} onCheckedChange={() => toggleOne(e.id)} aria-label={`Select ${e.student?.name ?? "student"} for removal`} />
                       </TableCell>
                       <TableCell className="font-medium sticky left-16 z-10"
-                        style={{ color: "var(--dark-gray)", backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
-                        {e.student?.name ?? '—'}
+                        style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
+                        <button type="button" onClick={() => setProfileId(e.id)}
+                          className="text-left font-medium hover:underline"
+                          style={{ color: "var(--navy-blue)" }}
+                          aria-label={`Open profile for ${e.student?.name ?? "student"}`}>
+                          {e.student?.name ?? "—"}
+                        </button>
                         {savingId === e.id && <Loader2 className="inline ml-2 h-3 w-3 animate-spin" />}
                       </TableCell>
                       <TableCell>
@@ -513,6 +543,7 @@ export function FeedingEnrollment() {
                             <div className="flex flex-col items-center gap-0.5" title={title}>
                               <Checkbox
                                 checked={!!cell}
+                                disabled={!termName}
                                 onCheckedChange={() => onToggle(e, m, meal.key)}
                               />
                               {cell?.kind === "partial" && (
@@ -553,6 +584,14 @@ export function FeedingEnrollment() {
           )}
         </CardContent>
       </Card>
+
+      <FeedingProfileDialog
+        open={profileId != null}
+        onOpenChange={(open) => { if (!open) setProfileId(null); }}
+        student={enrollments.find((row) => row.id === profileId)?.student ?? null}
+        payments={enrollments.find((row) => row.id === profileId)?.payments ?? {}}
+        termName={termName}
+      />
 
       {/* Payment date dialog */}
       <Dialog open={!!payTarget} onOpenChange={(o) => !o && setPayTarget(null)}>

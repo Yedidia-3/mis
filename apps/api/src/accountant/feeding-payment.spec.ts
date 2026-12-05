@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { normalizeFeedingCell } from './feeding-payment';
+import { feedingCellsForTerm, normalizeFeedingCell, withFeedingTerm } from './feeding-payment';
 
 const prices = { breakfast: 15000, lunch: 20000 };
 
@@ -60,6 +60,21 @@ describe('normalizeFeedingCell', () => {
     );
     expect(cell.full_amount).toBe(10000);
     expect(cell.balance).toBe(6000);
+  });
+
+  it('shows untied ticks only while this term is the first one filed', () => {
+    const legacy = { '1B': { paid_on: '2026-10-07', months: 1, expires_on: '2026-11-07' } };
+    expect(feedingCellsForTerm(legacy, 4)).toEqual(legacy);
+    expect(feedingCellsForTerm(legacy, null)).toEqual({});
+  });
+
+  it('returns only the open term once any term has been filed', () => {
+    const stored = withFeedingTerm({ '1B': { paid_on: '2026-01-07' } }, 4, {
+      '2L': { paid_on: '2026-10-07', months: 1 },
+    });
+    expect(feedingCellsForTerm(stored, 4)).toEqual({ '2L': { paid_on: '2026-10-07', months: 1 } });
+    expect(feedingCellsForTerm(stored, 5)).toEqual({});
+    expect(feedingCellsForTerm(withFeedingTerm(stored, 5, { '1B': { paid_on: '2027-01-07', months: 1 } }), 4)['2L']).toBeTruthy();
   });
 
   it('leaves older ticks that have no payment kind unchanged', () => {

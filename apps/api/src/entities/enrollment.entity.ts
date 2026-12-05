@@ -31,7 +31,8 @@ export class Enrollment {
   expiry_date: string;
 
   // Monthly payment grid.
-  //  Feeding  → keys "1B","1L","2B","2L",… (month + Breakfast/Lunch)
+  //  Feeding  → { terms: { [termId]: { "1B","1L","2B",… } } }
+  //             The open term is the only grid the accountant sees.
   //  Transport→ keys "1","2","3","4"        (month)
   //  Both store { paid_on, months, expires_on, kind, unit_price,
   //               full_amount, amount_paid, balance } once money is recorded.

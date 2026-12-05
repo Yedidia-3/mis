@@ -7,9 +7,25 @@ import { Zone } from '../entities/zone.entity';
 import { Student } from '../entities/student.entity';
 import { BulkEnrollDto } from './enrollments/dto/bulk-enroll.dto';
 import { CreateEnrollmentDto } from './enrollments/dto/create-enrollment.dto';
-import { FeedingPrices, normalizeFeedingCell, roundMoney } from './feeding-payment';
+import { FeedingPrices, feedingCellsForTerm, normalizeFeedingCell, roundMoney, withFeedingTerm } from './feeding-payment';
 import { normalizeTransportCell } from './transport-payment';
 import { CreateZoneDto } from './zones/dto/create-zone.dto';
+
+/** A class-list column named like a photo, when the cell is an image address. */
+function photoFromSheet(sheet: unknown): string | null {
+  let record = sheet;
+  if (typeof record === 'string') {
+    try { record = JSON.parse(record); } catch { return null; }
+  }
+  if (!record || typeof record !== 'object') return null;
+  for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
+    if (!/photo|picture|image|passport|avatar/i.test(key)) continue;
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (/^(https?:\/\/|data:image\/|\/)/i.test(trimmed)) return trimmed;
+  }
+  return null;
+}
 
 
 @Injectable()
@@ -108,6 +124,8 @@ export class AccountantService implements OnModuleInit {
               e.expiry_date::text   AS expiry_date,
               e.status,
               s.name AS student_name,
+              s.student_id_number,
+              s.sheet AS student_sheet,
               c.id   AS class_id,   c.name AS class_name,
               pl.id  AS p_level_id, pl.name AS p_level_name,
               z.id   AS zone_pk,    z.name AS zone_name, z.price AS zone_price
@@ -127,8 +145,35 @@ export class AccountantService implements OnModuleInit {
     const params: any[] = [];
     let typeClause = '';
     if (type) { params.push(type); typeClause = `AND e.type = $${params.length}`; }
-    const rows = await this.rawEnrollments(typeClause, params);
-    return rows.map(this.mapEnrollmentRow);
+    const [rows, term] = await Promise.all([
+      this.rawEnrollments(typeClause, params),
+      this.currentTerm(),
+    ]);
+    return rows.map((r: any) => this.presentEnrollment(r, term));
+  }
+
+  /** The term the dean currently has open, if any. Feeding months belong to it. */
+  private async currentTerm(): Promise<{ id: number; name: string; status: string } | null> {
+    const rows = await this.enrollmentRepo.query(
+      `SELECT t.id, t.name, t.status
+       FROM terms t
+       JOIN academic_years ay ON ay.id = t.academic_year_id
+       WHERE ay.status = 'active' AND t.status = 'active'
+       ORDER BY t.sequence ASC
+       LIMIT 1`,
+    );
+    const row = rows[0];
+    return row ? { id: Number(row.id), name: row.name, status: row.status } : null;
+  }
+
+  private presentEnrollment(r: any, term: { id: number; name: string; status: string } | null) {
+    const mapped = this.mapEnrollmentRow(r);
+    if (r.type !== 'feeding') return mapped;
+    return {
+      ...mapped,
+      payments: feedingCellsForTerm(r.payments, term?.id ?? null),
+      term,
+    };
   }
 
   // Human label for a payment cell key. Feeding: "1B"->"Month 1 Breakfast".
@@ -156,6 +201,8 @@ export class AccountantService implements OnModuleInit {
     student: {
       id: r.student_id,
       name: r.student_name,
+      student_id_number: r.student_id_number ?? null,
+      photo: photoFromSheet(r.student_sheet),
       current_class: r.class_id
         ? {
             id: r.class_id,
@@ -279,9 +326,13 @@ export class AccountantService implements OnModuleInit {
       if (!zone) throw new BadRequestException('Assign a zone before recording a payment.');
       zonePrice = Number(zone.price) || 0;
     }
+    const term = e.type === 'feeding' ? await this.currentTerm() : null;
+    if (e.type === 'feeding' && !term) {
+      throw new BadRequestException('Open a term before recording a feeding payment.');
+    }
     const clean: Record<string, any> = {};
     for (const [k, v] of Object.entries(payments ?? {})) {
-      if (!v) continue;
+      if (!v || k === 'terms') continue;
       if (e.type === 'feeding' && /^[1-4][BL]$/.test(k)) {
         clean[k] = normalizeFeedingCell(k, v, prices!);
       } else if (e.type === 'transport' && /^[1-4]$/.test(k)) {
@@ -295,9 +346,9 @@ export class AccountantService implements OnModuleInit {
         clean[k] = { paid_on: paidOn, months: 1, expires_on: exp.toISOString().split('T')[0] };
       }
     }
-    e.payments = clean;
+    e.payments = e.type === 'feeding' ? withFeedingTerm(e.payments, term!.id, clean) : clean;
     await this.enrollmentRepo.save(e);
-    return { id, payments: clean };
+    return { id, payments: clean, term };
   }
 
   // Set the transport zone for one enrollment.
@@ -502,15 +553,17 @@ export class AccountantService implements OnModuleInit {
     const todayStr = today.toISOString().split('T')[0];
     const cutoffStr = cutoff.toISOString().split('T')[0];
 
-    const rows = await this.rawEnrollments();
+    const [rows, term] = await Promise.all([this.rawEnrollments(), this.currentTerm()]);
     const out: any[] = [];
     for (const r of rows) {
-      const payments = r.payments ?? {};
+      const payments = r.type === 'feeding'
+        ? feedingCellsForTerm(r.payments, term?.id ?? null)
+        : (r.payments ?? {});
       for (const [key, val] of Object.entries<any>(payments)) {
         if (!val?.expires_on) continue;
         if (val.expires_on >= todayStr && val.expires_on <= cutoffStr) {
           out.push({
-            ...this.mapEnrollmentRow(r),
+            ...this.presentEnrollment(r, term),
             cell_key: key,
             cell_label: this.cellLabel(r.type, key),
             meal_type: r.type === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null,
@@ -532,10 +585,12 @@ export class AccountantService implements OnModuleInit {
     target.setDate(target.getDate() + days);
     const targetStr = target.toISOString().split('T')[0];
 
-    const rows = await this.rawEnrollments();
+    const [rows, term] = await Promise.all([this.rawEnrollments(), this.currentTerm()]);
     const out: { studentName: string; type: string; label: string; expires_on: string }[] = [];
     for (const r of rows) {
-      const payments = r.payments ?? {};
+      const payments = r.type === 'feeding'
+        ? feedingCellsForTerm(r.payments, term?.id ?? null)
+        : (r.payments ?? {});
       for (const [key, val] of Object.entries<any>(payments)) {
         if (val?.expires_on === targetStr) {
           out.push({

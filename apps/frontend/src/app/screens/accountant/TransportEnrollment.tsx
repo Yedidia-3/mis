@@ -41,6 +41,14 @@ interface Enrollment {
 
 // Timezone-safe: parse YYYY-MM-DD as a LOCAL date (not UTC) so the expiry
 // stays in sync with the exact date the accountant picked.
+/** Transport ticks start on the 7th of the current month. The accountant can change the day. */
+function defaultPaymentDate(): string {
+  const now = new Date();
+  const yy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  return `${yy}-${mm}-07`;
+}
+
 function addMonths(dateStr: string, months: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1 + months, d);
@@ -219,7 +227,7 @@ export function TransportEnrollment() {
       savePayments(e, next);
     } else {
       setPayTarget({ e, key, label: `${e.student?.name ?? ''} · Month ${month} Transport` });
-      setPayDate(new Date().toISOString().split('T')[0]);
+      setPayDate(defaultPaymentDate());
       setPayMonths("1");
       setPayKind("full");
       setAmountPaid("");
@@ -588,6 +596,9 @@ export function TransportEnrollment() {
               <Label>Payment Date</Label>
               <Input type="date" value={payDate} onChange={e => setPayDate(e.target.value)}
                 className="mt-2 h-11" />
+              <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
+                Defaults to the 7th. Change it if this payment was on another day.
+              </p>
             </div>
             <div>
               <Label>Duration</Label>

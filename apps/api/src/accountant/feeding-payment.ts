@@ -20,6 +20,42 @@ export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+const FEEDING_MONTH = /^[1-4][BL]$/;
+
+function monthCells(bucket: unknown): Record<string, any> {
+  if (!bucket || typeof bucket !== 'object') return {};
+  const out: Record<string, any> = {};
+  for (const [key, value] of Object.entries(bucket as Record<string, any>)) {
+    if (FEEDING_MONTH.test(key) && value && typeof value === 'object') out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Feeding months are kept per term. The grid the accountant sees is only the
+ * term that is open now. Ticks from a closed term stay in `payments.terms`
+ * and are not copied forward. Untied ticks from before terms were stored
+ * belong to the open term until the next save files them there.
+ */
+export function feedingCellsForTerm(raw: unknown, termId: number | null): Record<string, any> {
+  if (termId == null) return {};
+  const payments = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const nested = payments.terms && typeof payments.terms === 'object'
+    ? (payments.terms as Record<string, any>)
+    : null;
+  const filed = nested ? monthCells(nested[String(termId)]) : {};
+  if (Object.keys(filed).length) return filed;
+  if (nested && Object.keys(nested).length) return {};
+  return monthCells(payments);
+}
+
+/** Keep every term's grid and replace only the open term with the cells just saved. */
+export function withFeedingTerm(existing: unknown, termId: number, cells: Record<string, any>): { terms: Record<string, any> } {
+  const payments = existing && typeof existing === 'object' ? (existing as Record<string, any>) : {};
+  const previous = payments.terms && typeof payments.terms === 'object' ? payments.terms : {};
+  return { terms: { ...previous, [String(termId)]: cells } };
+}
+
 function mealOf(key: string): 'breakfast' | 'lunch' {
   return key.endsWith('B') ? 'breakfast' : 'lunch';
 }
