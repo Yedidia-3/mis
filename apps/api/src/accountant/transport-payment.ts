@@ -1,6 +1,18 @@
 import { BadRequestException } from '@nestjs/common';
 import { roundMoney } from './feeding-payment';
 
+/** Parents drive the pupil to school. The school bus is only the ride home. */
+export function isHalfWay(value: unknown): boolean {
+  return value === true || value === 't' || value === 'true' || value === 1 || value === '1';
+}
+
+/** A half-way pupil pays half the zone price. A full ride pays the zone price. */
+export function transportCharge(zonePrice: number, halfWay: boolean): number {
+  const unit = roundMoney(Number(zonePrice) || 0);
+  if (!(unit > 0)) return 0;
+  return halfWay ? roundMoney(unit / 2) : unit;
+}
+
 export interface TransportPaymentCell {
   paid_on: string;
   months: number;

@@ -19,6 +19,11 @@ export class Enrollment {
   @Column({ nullable: true })
   zone_id: number;
 
+  // Transport only. Parents bring the pupil in the morning; the bus is the ride home.
+  // Those pupils pay half the zone price. Everyone else is a full ride.
+  @Column({ type: 'boolean', default: false })
+  half_way: boolean;
+
   // Legacy single-payment fields (nullable — membership model uses `payments`)
   @Column({ type: 'date', nullable: true })
   payment_date: string;

@@ -25,6 +25,7 @@ interface ExpiringEnrollment {
     current_class: { name: string; p_level: { name: string; }; } | null;
   } | null;
   zone: { name: string; } | null;
+  half_way?: boolean;
 }
 
 const FILTER_OPTIONS = [
@@ -98,6 +99,7 @@ interface ServiceDue {
   months: string;
   amount: number | null;
   expiry: string;
+  halfWay?: boolean;
 }
 
 interface StudentReminder {
@@ -145,10 +147,15 @@ function groupStudents(rows: ExpiringEnrollment[]): StudentReminder[] {
         months,
         amount: amounts.length ? amounts.reduce((sum, amount) => sum + amount, 0) : null,
         expiry: dates.join(", "),
+        halfWay: name === "Transport" && items.some((item) => item.half_way === true),
       };
     });
     return { key, name: group[0].student?.name ?? "—", className: getClassName(group[0]), services };
   });
+}
+
+function serviceLabel(service: ServiceDue): string {
+  return service.halfWay ? `${service.name} · Half-way` : service.name;
 }
 
 function servicesText(student: StudentReminder): string {
@@ -156,7 +163,7 @@ function servicesText(student: StudentReminder): string {
 }
 
 function monthsText(student: StudentReminder): string {
-  return student.services.map((service) => service.months ? `${service.name}: ${service.months}` : service.name).join("; ");
+  return student.services.map((service) => service.months ? `${serviceLabel(service)}: ${service.months}` : serviceLabel(service)).join("; ");
 }
 
 function amountText(student: StudentReminder): string {
@@ -166,12 +173,12 @@ function amountText(student: StudentReminder): string {
 
 function expiryText(student: StudentReminder): string {
   if (student.services.length <= 1) return student.services[0]?.expiry || "not yet paid";
-  return student.services.map((service) => `${service.name} ${service.expiry}`).join(", ");
+  return student.services.map((service) => `${serviceLabel(service)} ${service.expiry}`).join(", ");
 }
 
 function dueSummaryStudent(student: StudentReminder): string {
   const lines = student.services.map((service) => [
-    service.name,
+    serviceLabel(service),
     service.months,
     service.amount != null ? rwf(service.amount) : "",
     service.expiry,
@@ -462,7 +469,7 @@ export function CommuniqueGenerator() {
                             <div className="mt-1 space-y-1">
                               {student.services.map((service) => (
                                 <div key={service.name} className="text-sm" style={{ color: "var(--dark-gray)" }}>
-                                  <span className="font-medium">{service.name}</span>
+                                  <span className="font-medium">{serviceLabel(service)}</span>
                                   {service.months ? ` · ${service.months}` : ""}
                                   {service.amount != null ? ` · ${rwf(service.amount)}` : ""}
                                   <span className="text-xs ml-1" style={{ color: service.expiry.includes("not yet paid") ? "var(--danger-red)" : "var(--warning-amber)" }}>

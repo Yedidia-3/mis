@@ -9,7 +9,7 @@ import { BulkEnrollDto } from './enrollments/dto/bulk-enroll.dto';
 import { CreateEnrollmentDto } from './enrollments/dto/create-enrollment.dto';
 import { CalendarMonth, asDateOnly, canonicalKey, describeDueMonths, mergeTermCells, monthsInTerm, presentForGrid, spanMonthNames, unpaidOpenedMonths } from './billing-months';
 import { FeedingPrices, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, normalizeFeedingCell, planAllowsMeal, roundMoney, transportCellsForTerm, withFeedingTerm } from './feeding-payment';
-import { normalizeTransportCell } from './transport-payment';
+import { isHalfWay, normalizeTransportCell, transportCharge } from './transport-payment';
 import { CreateZoneDto } from './zones/dto/create-zone.dto';
 
 /** A class-list column named like a photo, when the cell is an image address. */
@@ -72,6 +72,14 @@ export class AccountantService implements OnModuleInit {
     } catch {
       // Index or table might already exist, or the database is not ready yet.
     }
+    try {
+      await this.enrollmentRepo.query(`
+        ALTER TABLE enrollments
+        ADD COLUMN IF NOT EXISTS half_way boolean NOT NULL DEFAULT false
+      `);
+    } catch {
+      // The column is already there, or the database is not ready yet.
+    }
   }
 
   // ─── Active-year helper ───────────────────────────────────────────────────
@@ -129,7 +137,7 @@ export class AccountantService implements OnModuleInit {
   // Shared raw query — nested TypeORM relations load unreliably on this schema.
   private async rawEnrollments(typeClause = '', params: any[] = []) {
     return this.enrollmentRepo.query(
-      `SELECT e.id, e.student_id, e.type, e.meal_type, e.zone_id, e.payments,
+      `SELECT e.id, e.student_id, e.type, e.meal_type, e.zone_id, e.half_way, e.payments,
               e.payment_date::text  AS payment_date,
               e.duration_days,
               e.expiry_date::text   AS expiry_date,
@@ -361,6 +369,7 @@ export class AccountantService implements OnModuleInit {
     type: r.type,
     meal_type: r.meal_type,
     zone_id: r.zone_id,
+    half_way: isHalfWay(r.half_way),
     payments: r.payments ?? {},
     payment_date: r.payment_date,
     duration_days: r.duration_days,
@@ -441,6 +450,7 @@ export class AccountantService implements OnModuleInit {
         student_id: sid,
         type: dto.type,
         meal_type: null,
+        half_way: false,
         zone_id: dto.type === 'transport' ? (dto.zone_id ?? null) : null,
         payments: {},
       });
@@ -492,7 +502,7 @@ export class AccountantService implements OnModuleInit {
       }
       const zone = await this.zoneRepo.findOne({ where: { id: e.zone_id } });
       if (!zone) throw new BadRequestException('Assign a zone before recording a payment.');
-      zonePrice = Number(zone.price) || 0;
+      zonePrice = transportCharge(Number(zone.price) || 0, isHalfWay(e.half_way));
     }
     const billing = await this.billingContext();
     const term = billing.term;
@@ -587,6 +597,16 @@ export class AccountantService implements OnModuleInit {
       [studentId],
     );
     return rows[0]?.name ?? null;
+  }
+
+  // Half-way students: parents bring them in the morning, the bus takes them home.
+  // Months already recorded keep their price. The next month uses half the zone price.
+  async setHalfWay(id: number, halfWay: boolean) {
+    const enrollment = await this.enrollmentRepo.findOne({ where: { id, type: 'transport', status: 'active' } });
+    if (!enrollment) throw new NotFoundException('Transport enrollment not found');
+    enrollment.half_way = !!halfWay;
+    await this.enrollmentRepo.save(enrollment);
+    return { id, half_way: enrollment.half_way };
   }
 
   // Set the transport zone for one enrollment.
@@ -879,7 +899,7 @@ export class AccountantService implements OnModuleInit {
       ? (row.zone_name ? `Transport – ${row.zone_name}` : 'Transport')
       : meal === 'lunch' ? 'Lunch' : 'Breakfast';
     let unit = 0;
-    if (row.type === 'transport') unit = Number(row.zone_price) || 0;
+    if (row.type === 'transport') unit = transportCharge(Number(row.zone_price) || 0, isHalfWay(row.half_way));
     else if (meal === 'lunch') unit = Number(prices.lunch) || 0;
     else unit = Number(prices.breakfast) || 0;
     let amount: number | null = null;

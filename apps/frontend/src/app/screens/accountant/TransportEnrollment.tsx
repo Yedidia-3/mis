@@ -33,6 +33,7 @@ interface Enrollment {
   id: number;
   student_id: number;
   zone_id: number | null;
+  half_way?: boolean;
   payments: Record<string, PaymentCell>;
   student: {
     id: number;
@@ -70,6 +71,11 @@ function rwf(n: number): string {
 function roundMoney(n: number): number {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
+function transportCharge(zonePrice: number, halfWay: boolean): number {
+  const unit = roundMoney(zonePrice);
+  if (!(unit > 0)) return 0;
+  return halfWay ? roundMoney(unit / 2) : unit;
+}
 function cellState(cell?: PaymentCell): "none" | "active" | "soon" | "expired" {
   if (!cell) return "none";
   const today = new Date().toISOString().split('T')[0];
@@ -92,6 +98,7 @@ export function TransportEnrollment() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [zoneFilter, setZoneFilter] = useState<string>("all");
+  const [halfWayOnly, setHalfWayOnly] = useState(false);
   const [savingId, setSavingId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -159,7 +166,8 @@ export function TransportEnrollment() {
     .filter((e) => {
       const matchSearch = (e.student?.name ?? "").toLowerCase().includes(searchTerm.toLowerCase());
       const matchZone = zoneFilter === "all" || zoneKey(e) === zoneFilter;
-      return matchSearch && matchZone;
+      const matchRide = !halfWayOnly || !!e.half_way;
+      return matchSearch && matchZone && matchRide;
     })
     .sort((a, b) => zoneTitle(a).localeCompare(zoneTitle(b)) || (a.student?.name ?? "").localeCompare(b.student?.name ?? ""));
 
@@ -209,7 +217,7 @@ export function TransportEnrollment() {
 
   const onToggle = (e: Enrollment, month: BillingMonth) => {
     if (!e.zone_id) { toast.error('Assign a zone before recording payment'); return; }
-    const unit = Number(zones.find(z => z.id === e.zone_id)?.price) || 0;
+    const unit = transportCharge(Number(zones.find(z => z.id === e.zone_id)?.price) || 0, !!e.half_way);
     if (!(unit > 0)) {
       toast.error('Set the zone price before recording a payment.');
       return;
@@ -232,7 +240,7 @@ export function TransportEnrollment() {
   };
 
   const unitPrice = payTarget
-    ? (Number(zones.find(z => z.id === payTarget.e.zone_id)?.price) || 0)
+    ? transportCharge(Number(zones.find(z => z.id === payTarget.e.zone_id)?.price) || 0, !!payTarget.e.half_way)
     : 0;
   const fullAmount = roundMoney(unitPrice);
   const paidNumber = roundMoney(Number(amountPaid));
@@ -253,6 +261,19 @@ export function TransportEnrollment() {
     const next = { ...(payTarget.e.payments ?? {}), [payTarget.key]: cell };
     savePayments(payTarget.e, next);
     setPayTarget(null);
+  };
+
+  const setHalfWay = async (e: Enrollment, halfWay: boolean) => {
+    setEnrollments(prev => prev.map(x => x.id === e.id ? { ...x, half_way: halfWay } : x));
+    setSavingId(e.id);
+    try {
+      await api.put(`/api/v1/accountant/enrollments/${e.id}/half-way`, { half_way: halfWay });
+    } catch (err: any) {
+      toast.error(err.message ?? 'Failed to update half-way students');
+      load();
+    } finally {
+      setSavingId(null);
+    }
   };
 
   const setZone = async (e: Enrollment, zoneId: string) => {
@@ -305,7 +326,7 @@ export function TransportEnrollment() {
   };
 
   const handleExport = () => {
-    const header = "Name,Class,Zone," + openedMonths.map(m => m.name).join(",") + "\n";
+    const header = "Name,Class,Zone,Half-way students," + openedMonths.map(m => m.name).join(",") + "\n";
     const rows = filtered.map(e => {
       const describe = (cell?: PaymentCell) => {
         if (!cell?.expires_on) return "";
@@ -314,7 +335,7 @@ export function TransportEnrollment() {
         return `exp ${cell.expires_on}`;
       };
       const cells = openedMonths.map(m => describe(e.payments?.[m.key]));
-      return `"${e.student?.name ?? ''}","${classLabel(e)}","${zoneName(e.zone_id) ?? ''}",${cells.map(c => `"${c}"`).join(",")}`;
+      return `"${e.student?.name ?? ''}","${classLabel(e)}","${zoneName(e.zone_id) ?? ''}","${e.half_way ? "yes" : ""}",${cells.map(c => `"${c}"`).join(",")}`;
     }).join("\n");
     const blob = new Blob([header + rows], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -333,7 +354,7 @@ export function TransportEnrollment() {
           </Button>
           <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Transport</h1>
           <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-            Students are grouped by transport zone. Open the months of this term, then tick a month to record that month's zone price.
+            Students are grouped by transport zone. Open the months of this term, then tick a month to record that month's zone price. Half-way students are brought to school by their parents and take the school bus home. They pay half the zone price.
           </p>
         </div>
         <div className="flex gap-2">
@@ -433,6 +454,15 @@ export function TransportEnrollment() {
               <Input placeholder="Search student name..." value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)} className="pl-10 h-11" />
             </div>
+            <Button type="button" variant="outline" className="h-11"
+              onClick={() => setHalfWayOnly((on) => !on)}
+              style={{
+                borderColor: halfWayOnly ? "var(--maroon)" : "var(--border)",
+                backgroundColor: halfWayOnly ? "var(--maroon)" : "#FFFFFF",
+                color: halfWayOnly ? "#FFFFFF" : "var(--dark-gray)",
+              }}>
+              Half-way students{enrollments.some((row) => row.half_way) ? ` (${enrollments.filter((row) => row.half_way).length})` : ""}
+            </Button>
             <Select value={zoneFilter} onValueChange={setZoneFilter}>
               <SelectTrigger className="w-full md:w-52 h-11"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -478,6 +508,7 @@ export function TransportEnrollment() {
                     </TableHead>
                     <TableHead className="text-white sticky left-16 z-10" style={{ backgroundColor: "var(--navy-blue)" }}>Name</TableHead>
                     <TableHead className="text-white">Zone</TableHead>
+                    <TableHead className="text-white text-center whitespace-nowrap">Half-way students</TableHead>
                     {openedMonths.map((m) => (
                       <TableHead key={m.key} className="text-white text-center">{m.name}</TableHead>
                     ))}
@@ -492,7 +523,7 @@ export function TransportEnrollment() {
                     <Fragment key={e.id}>
                     {showZoneHeader && (
                       <TableRow>
-                        <TableCell colSpan={4 + openedMonths.length} className="py-2" style={{ backgroundColor: "#EEF1F6" }}>
+                        <TableCell colSpan={5 + openedMonths.length} className="py-2" style={{ backgroundColor: "#EEF1F6" }}>
                           <span className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--navy-blue)" }}>{zoneTitle(e)}</span>
                           <span className="text-xs ml-2" style={{ color: "var(--mid-gray)" }}>{zoneCount} student{zoneCount === 1 ? "" : "s"}</span>
                         </TableCell>
@@ -520,6 +551,15 @@ export function TransportEnrollment() {
                             ))}
                           </SelectContent>
                         </Select>
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <div className="flex flex-col items-center gap-1" title="Parents bring them in the morning. They take the school bus home.">
+                          <Checkbox
+                            checked={!!e.half_way}
+                            onCheckedChange={(checked) => setHalfWay(e, checked === true)}
+                            aria-label={`Half-way students: ${e.student?.name ?? "student"}`}
+                          />
+                        </div>
                       </TableCell>
                       {openedMonths.map(m => {
                         const cell = e.payments?.[m.key];
@@ -602,7 +642,13 @@ export function TransportEnrollment() {
             <div className="p-3 rounded-lg" style={{ backgroundColor: "var(--light-gray)" }}>
               <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
                 {payTarget ? (zoneName(payTarget.e.zone_id) ?? "Zone") : "Zone"} · this month only
+                {payTarget?.e.half_way ? " · Half-way students" : ""}
               </p>
+              {payTarget?.e.half_way && (
+                <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
+                  Parents bring this pupil in the morning. The school bus is the ride home, so this month is half the zone price.
+                </p>
+              )}
               <p className="text-lg font-semibold mt-1" style={{ color: "var(--dark-gray)" }}>{rwf(fullAmount)}</p>
             </div>
             <div>

@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { normalizeTransportCell } from './transport-payment';
+import { normalizeTransportCell, transportCharge } from './transport-payment';
 
 describe('normalizeTransportCell', () => {
   const dated = { paid_on: '2026-10-11', expires_on: '2026-11-11' };
@@ -64,6 +64,15 @@ describe('normalizeTransportCell', () => {
     );
     expect(cell.full_amount).toBe(10000);
     expect(cell.balance).toBe(6000);
+  });
+
+  it('charges a half-way pupil half the zone price', () => {
+    expect(transportCharge(25000, false)).toBe(25000);
+    expect(transportCharge(25000, true)).toBe(12500);
+    expect(transportCharge(0, true)).toBe(0);
+    const cell = normalizeTransportCell({ ...dated, months: 1, kind: 'full' }, transportCharge(zonePrice, true));
+    expect(cell.full_amount).toBe(12500);
+    expect(cell.amount_paid).toBe(12500);
   });
 
   it('leaves older ticks that have no payment kind unchanged', () => {

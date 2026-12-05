@@ -114,6 +114,11 @@ export class AccountantController {
     return this.accountantService.setZone(+id, zoneId ?? null);
   }
 
+  @Put('enrollments/:id/half-way')
+  setHalfWay(@Param('id') id: string, @Body('half_way') halfWay: boolean) {
+    return this.accountantService.setHalfWay(+id, !!halfWay);
+  }
+
   @Delete('enrollments/:id')
   archiveEnrollment(@Param('id') id: string) { return this.accountantService.archiveEnrollment(+id); }
 
