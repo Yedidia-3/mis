@@ -1,7 +1,9 @@
 import { CalendarCheck2, CalendarRange, Lock } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { api } from "../../../lib/api";
 import { EmptyState, ErrorState, formatDate, Loading, PageHeader } from "../../components/academic";
+import { Button } from "../../components/ui/button";
 
 interface TermRow {
   id: number;
@@ -26,6 +28,7 @@ const STATUS: Record<TermRow["status"], { label: string; bg: string; fg: string 
 
 /** Read-only term list. The dean is the only account that can open or close a term. */
 export function TermStatus() {
+  const navigate = useNavigate();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,9 +109,14 @@ export function TermStatus() {
                       {isOpen
                         ? "Recordings made now are stored in this term."
                         : term.status === "closed"
-                          ? "Recordings from this term are closed with it."
+                          ? "Recordings from this term are closed with it and stay readable."
                           : "This term is not open for recordings yet."}
                     </p>
+                    {(isOpen || term.status === "closed") && (
+                      <Button variant="outline" className="mt-4" onClick={() => navigate(`/terms/${term.id}`)}>
+                        Read recordings
+                      </Button>
+                    )}
                   </div>
                 );
               })}

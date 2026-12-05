@@ -186,7 +186,7 @@ export function MarksList() {
 
           {sheet?.locked && (
             <p className="text-sm rounded-xl border p-3" style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}>
-              {sheet.term.name} is {sheet.term.status === "closed" ? "closed" : "not open"}, so these marks cannot be changed.
+              {sheet.term.name} is {sheet.term.status === "closed" ? "closed" : "not open"}. These marks stay readable and cannot be changed.
             </p>
           )}
           {markError && <p className="text-sm" style={{ color: "var(--danger-red)" }}>{markError}</p>}

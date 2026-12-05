@@ -1,5 +1,6 @@
 import { CalendarCheck2, CalendarRange, Lock, LockOpen, Pencil, Plus, RotateCcw, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { api } from "../../../../lib/api";
 import { EmptyState, ErrorState, formatDate, Loading, PageHeader } from "../../../components/academic";
@@ -114,6 +115,7 @@ function CurrentBanner({ current, hasTerms }: { current: TermRow | null; hasTerm
 function TermCard({ term, blockedBy, onEdit, onAction }: {
   term: TermRow; blockedBy: TermRow | null; onEdit: () => void; onAction: (k: Action["kind"]) => void;
 }) {
+  const navigate = useNavigate();
   const s = STATUS[term.status];
   const isOpen = term.status === "active";
   return (
@@ -160,6 +162,9 @@ function TermCard({ term, blockedBy, onEdit, onAction }: {
         )}
         {term.status !== "closed" && (
           <Button variant="outline" onClick={onEdit}><Pencil size={15} className="mr-1.5" /> Edit dates</Button>
+        )}
+        {(isOpen || term.status === "closed") && (
+          <Button variant="outline" onClick={() => navigate(`/terms/${term.id}`)}>Read recordings</Button>
         )}
       </div>
       {blockedBy && term.status !== "active" && (

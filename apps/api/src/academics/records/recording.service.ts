@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { User } from '../../entities/user.entity';
@@ -243,6 +243,60 @@ export class RecordingService {
     return this.sheet(user, classId, termId);
   }
 
+  /**
+   * Read-only recordings for any term, including one the dean has closed.
+   * Every account can open this. Writes still require the term to be open.
+   */
+  async archive(termId: number, classId?: number) {
+    const year = await this.activeYear();
+    if (!year) throw new BadRequestException('No active academic year');
+    const terms = await this.db.query(
+      `SELECT id, name, sequence, status, start_date::text AS start_date, end_date::text AS end_date
+       FROM terms WHERE academic_year_id = $1 ORDER BY sequence ASC`,
+      [year.id],
+    );
+    const term = terms.find((t: any) => t.id === termId);
+    if (!term) throw new NotFoundException('Term not found');
+
+    const classes = await this.allClasses(year.id);
+    const markCounts: { class_id: number; n: string }[] = await this.db.query(
+      `SELECT class_id, COUNT(*)::text AS n FROM midterm_scores WHERE term_id = $1 GROUP BY class_id`,
+      [termId],
+    );
+    const ratingCounts: { class_id: number; n: string }[] = await this.db.query(
+      `SELECT class_id, COUNT(*)::text AS n FROM nursery_ratings WHERE term_id = $1 GROUP BY class_id`,
+      [termId],
+    );
+    const counted = new Map<number, number>();
+    for (const row of [...markCounts, ...ratingCounts]) {
+      counted.set(row.class_id, (counted.get(row.class_id) ?? 0) + Number(row.n));
+    }
+
+    let sheet = null;
+    if (classId) {
+      const cls = classes.find((c) => c.id === classId);
+      if (!cls) throw new BadRequestException('That class is not in this academic year');
+      const reader = { role: 'dean', id: 0 } as User;
+      sheet = cls.mode === 'nursery'
+        ? await this.nurserySheet(cls, term, year.id)
+        : await this.midtermSheet(reader, cls, term);
+      if (sheet) sheet = { ...sheet, locked: true };
+    }
+
+    return {
+      academic_year: year,
+      term,
+      read_only: true,
+      classes: classes.map((c) => ({
+        id: c.id,
+        label: c.label,
+        mode: c.mode,
+        recorded: counted.get(c.id) ?? 0,
+      })),
+      sheet,
+    };
+  }
+
   /** Return a submitted lesson to draft so the teacher can correct marks. */
   async reopenMidterm(user: User, classId: number, termId: number, subjectId: number) {
     await this.ensureSubmissionTable();
@@ -296,6 +350,26 @@ export class RecordingService {
         error instanceof Error ? error.stack : String(error),
       );
     }
+  }
+
+  private async allClasses(yearId: number) {
+    const rows: any[] = await this.db.query(
+      `SELECT c.id, c.name, c.teacher_id, pl.id AS p_level_id, pl.name AS p_level_name
+       FROM classes c
+       JOIN p_levels pl ON pl.id = c.p_level_id
+       WHERE pl.academic_year_id = $1 AND c.status = 'active' AND c.distributed_at IS NOT NULL
+       ORDER BY pl.name ASC, c.name ASC`,
+      [yearId],
+    );
+    return rows.map((c) => ({
+      id: c.id,
+      label: `${c.p_level_name}${c.name}`,
+      p_level_id: c.p_level_id,
+      p_level_name: c.p_level_name,
+      class_name: c.name,
+      teacher_id: c.teacher_id,
+      mode: bandOf(c.p_level_name) === 'nursery' ? 'nursery' as const : 'midterm' as const,
+    }));
   }
 
   private async classesFor(user: User, yearId: number) {

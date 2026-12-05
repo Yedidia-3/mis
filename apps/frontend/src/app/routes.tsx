@@ -7,6 +7,7 @@ import { NotFoundScreen } from "./screens/shared/NotFoundScreen";
 import { NotificationCenter } from "./screens/shared/NotificationCenter";
 import { ProfileSettings } from "./screens/shared/ProfileSettings";
 import { StudentManagement } from "./screens/shared/StudentManagement";
+import { TermRecordings } from "./screens/shared/TermRecordings";
 import { TermStatus } from "./screens/shared/TermStatus";
 import { UnauthorizedScreen } from "./screens/shared/UnauthorizedScreen";
 
@@ -203,6 +204,10 @@ export const router = createBrowserRouter([
       {
         path: "terms",
         Component: TermStatus,
+      },
+      {
+        path: "terms/:termId",
+        Component: TermRecordings,
       },
       {
         path: "dean/academic-records",

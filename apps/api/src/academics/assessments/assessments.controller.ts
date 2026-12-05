@@ -74,6 +74,15 @@ export class AssessmentsController {
     return this.assessmentsService.termsOverview(query.academic_year_id);
   }
 
+  @Get('terms/:id/recordings')
+  @Roles('dean', 'principal', 'teacher', 'accountant', 'super_admin')
+  termRecordings(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('class_id') classId?: string,
+  ) {
+    return this.recording.archive(id, classId ? +classId : undefined);
+  }
+
   @Post('terms/:id/open')
   @Roles('dean')
   openTerm(@Param('id', ParseIntPipe) id: number) {
