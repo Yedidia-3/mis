@@ -40,6 +40,7 @@ const TOKENS: { token: string; label: string; desc: string }[] = [
   { token: "[Student Name]", label: "Student Name", desc: "e.g. Alice Mukamana" },
   { token: "[Class]",        label: "Class",        desc: "e.g. P2A" },
   { token: "[Service]",      label: "Service",      desc: "e.g. Breakfast" },
+  { token: "[Payment Services]", label: "Payment Services", desc: "Breakfast, Lunch, Transport" },
   { token: "[Months Due]",   label: "Months Due",   desc: "e.g. 2 months · October and November" },
   { token: "[Amount Due]",   label: "Amount Due",   desc: "e.g. RWF 30,000" },
   { token: "[Expiry Date]",  label: "Expiry Date",  desc: "e.g. 12 Jun 2026" },
@@ -79,6 +80,32 @@ function fmtDate(d: string): string {
   return new Date(y, (m ?? 1) - 1, day ?? 1).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
+const SERVICE_NAMES = ["Breakfast", "Lunch", "Transport"] as const;
+
+/** The name only. No zone, no “feeding”, so the same word fits any language. */
+function paymentServiceName(e: ExpiringEnrollment): string {
+  if (e.type === "transport") return "Transport";
+  if (e.meal_type === "lunch") return "Lunch";
+  if (e.meal_type === "breakfast") return "Breakfast";
+  const service = (e.service ?? "").toLowerCase();
+  if (service.includes("lunch") && !service.includes("breakfast")) return "Lunch";
+  if (service.includes("transport")) return "Transport";
+  return "Breakfast";
+}
+
+/** Every service this pupil is selected to pay, once each, in a fixed order. */
+function paymentServices(e: ExpiringEnrollment, rows: ExpiringEnrollment[]): string {
+  const studentId = e.student?.id;
+  const names = new Set<string>();
+  for (const row of rows) {
+    if (studentId != null && row.student?.id !== studentId) continue;
+    if (studentId == null && rowKey(row) !== rowKey(e)) continue;
+    names.add(paymentServiceName(row));
+  }
+  if (!names.size) names.add(paymentServiceName(e));
+  return SERVICE_NAMES.filter((name) => names.has(name)).join(", ");
+}
+
 function getServiceLabel(e: ExpiringEnrollment): string {
   if (e.type === 'feeding') {
     if (e.meal_type === 'breakfast') return 'Feeding – Breakfast';
@@ -109,11 +136,13 @@ function dueSummary(e: ExpiringEnrollment): string {
   return [service, months, money].filter(Boolean).join(" · ");
 }
 
-function fillTemplate(tpl: string, e: ExpiringEnrollment): string {
+function fillTemplate(tpl: string, e: ExpiringEnrollment, rows: ExpiringEnrollment[] = [e]): string {
   const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const expiry = e.unpaid || !e.expiry_date ? "not yet paid" : fmtDate(e.expiry_date);
-  // split/join avoids regex escaping issues with the readable [Field] labels
+  // split/join avoids regex escaping issues with the readable [Field] labels.
+  // Payment Services is replaced first so it is not partly eaten by [Service].
   return tpl
+    .split("[Payment Services]").join(paymentServices(e, rows))
     .split("[Student Name]").join(e.student?.name ?? "")
     .split("[Class]").join(getClassName(e))
     .split("[Service]").join(e.service || getServiceLabel(e))
@@ -205,7 +234,7 @@ export function CommuniqueGenerator() {
       <div class="slip">
         <div class="head">JERICHO SCHOOL <span class="sub">— Payment Reminder</span></div>
         <div class="due">${escapeHtml(dueSummary(e))}</div>
-        <div class="body">${escapeHtml(fillTemplate(template, e)).replace(/\n/g, "<br/>")}</div>
+        <div class="body">${escapeHtml(fillTemplate(template, e, selectedEnrollments)).replace(/\n/g, "<br/>")}</div>
       </div>`;
 
     const pagesHtml = pages.map(group =>
@@ -252,7 +281,7 @@ export function CommuniqueGenerator() {
   const handleDownload = () => {
     if (selectedCount === 0) { toast.error("Select at least one student"); return; }
     const text = selectedEnrollments.map(e =>
-      dueSummary(e) + "\n\n" + fillTemplate(template, e) + "\n\n" + "—".repeat(40) + "\n\n"
+      dueSummary(e) + "\n\n" + fillTemplate(template, e, selectedEnrollments) + "\n\n" + "—".repeat(40) + "\n\n"
     ).join("");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -464,7 +493,7 @@ export function CommuniqueGenerator() {
                   <p className="text-sm font-semibold mb-3" style={{ color: "var(--dark-gray)" }}>{dueSummary(previewStudent)}</p>
                 )}
                 <p className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: "var(--dark-gray)" }}>
-                  {previewStudent ? fillTemplate(template, previewStudent) : "Select students to preview."}
+                  {previewStudent ? fillTemplate(template, previewStudent, selectedEnrollments.length ? selectedEnrollments : enrollments) : "Select students to preview."}
                 </p>
               </div>
 
