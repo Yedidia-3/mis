@@ -7,7 +7,7 @@ import { Zone } from '../entities/zone.entity';
 import { Student } from '../entities/student.entity';
 import { BulkEnrollDto } from './enrollments/dto/bulk-enroll.dto';
 import { CreateEnrollmentDto } from './enrollments/dto/create-enrollment.dto';
-import { FeedingPrices, feedingCellsForTerm, normalizeFeedingCell, roundMoney, withFeedingTerm } from './feeding-payment';
+import { FeedingPrices, breakfastCoversToday, feedingCellsForTerm, isP1Level, normalizeFeedingCell, roundMoney, withFeedingTerm } from './feeding-payment';
 import { normalizeTransportCell } from './transport-payment';
 import { CreateZoneDto } from './zones/dto/create-zone.dto';
 
@@ -142,6 +142,7 @@ export class AccountantService implements OnModuleInit {
   }
 
   async listEnrollments(type?: 'feeding' | 'transport') {
+    if (!type || type === 'feeding') await this.ensureP1Breakfast();
     const params: any[] = [];
     let typeClause = '';
     if (type) { params.push(type); typeClause = `AND e.type = $${params.length}`; }
@@ -150,6 +151,68 @@ export class AccountantService implements OnModuleInit {
       this.currentTerm(),
     ]);
     return rows.map((r: any) => this.presentEnrollment(r, term));
+  }
+
+  /**
+   * Every P1 pupil takes breakfast at school. Lunch stays optional, so this
+   * only makes sure each P1 pupil has an active feeding enrollment.
+   */
+  private async ensureP1Breakfast(): Promise<void> {
+    const p1 = `
+      SELECT s.id AS student_id
+      FROM students s
+      JOIN classes c ON c.id = s.current_class_id
+      JOIN p_levels pl ON pl.id = c.p_level_id
+      JOIN academic_years ay ON ay.id = s.academic_year_id AND ay.id = pl.academic_year_id
+      WHERE ay.status = 'active'
+        AND c.status = 'active'
+        AND pl.status = 'active'
+        AND s.status::text <> 'transferred'
+        AND UPPER(TRIM(pl.name)) IN ('P1', 'PRIMARY 1', 'PRIMARY1')
+    `;
+    await this.enrollmentRepo.query(`
+      WITH p1 AS (${p1}),
+      missing AS (
+        SELECT student_id FROM p1
+        WHERE NOT EXISTS (
+          SELECT 1 FROM enrollments e
+          WHERE e.student_id = p1.student_id AND e.type = 'feeding' AND e.status = 'active'
+        )
+      ),
+      latest AS (
+        SELECT DISTINCT ON (e.student_id) e.id
+        FROM enrollments e
+        JOIN missing m ON m.student_id = e.student_id
+        WHERE e.type = 'feeding' AND e.status = 'archived'
+        ORDER BY e.student_id, e.id DESC
+      )
+      UPDATE enrollments
+      SET status = 'active',
+          meal_type = COALESCE(meal_type, 'breakfast'),
+          updated_at = NOW()
+      WHERE id IN (SELECT id FROM latest)
+    `);
+    await this.enrollmentRepo.query(`
+      INSERT INTO enrollments (student_id, type, meal_type, payments, status)
+      SELECT p1.student_id, 'feeding', 'breakfast', '{}'::jsonb, 'active'
+      FROM (${p1}) p1
+      WHERE NOT EXISTS (
+        SELECT 1 FROM enrollments e
+        WHERE e.student_id = p1.student_id AND e.type = 'feeding' AND e.status = 'active'
+      )
+    `);
+  }
+
+  private async studentIsP1(studentId: number): Promise<boolean> {
+    const rows = await this.enrollmentRepo.query(
+      `SELECT pl.name
+       FROM students s
+       JOIN classes c ON c.id = s.current_class_id
+       JOIN p_levels pl ON pl.id = c.p_level_id
+       WHERE s.id = $1`,
+      [studentId],
+    );
+    return isP1Level(rows[0]?.name);
   }
 
   /** The term the dean currently has open, if any. Feeding months belong to it. */
@@ -363,6 +426,9 @@ export class AccountantService implements OnModuleInit {
   // Waive (archive) a student's active enrollment of a given type — used by the
   // slide-to-reveal trash action in the Class List module.
   async waiveByStudent(studentId: number, type: 'feeding' | 'transport') {
+    if (type === 'feeding' && await this.studentIsP1(studentId)) {
+      throw new BadRequestException('P1 breakfast is required, so this pupil stays on school feeding. Lunch can stay unticked.');
+    }
     const active = await this.enrollmentRepo.find({
       where: { student_id: studentId, type, status: 'active' },
     });
@@ -376,6 +442,9 @@ export class AccountantService implements OnModuleInit {
   async archiveEnrollment(id: number) {
     const enrollment = await this.enrollmentRepo.findOne({ where: { id } });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
+    if (enrollment.type === 'feeding' && await this.studentIsP1(enrollment.student_id)) {
+      throw new BadRequestException('P1 breakfast is required, so this pupil stays on school feeding. Lunch can stay unticked.');
+    }
     enrollment.status = 'archived';
     await this.enrollmentRepo.save(enrollment);
     return { message: 'Enrollment archived' };
@@ -385,14 +454,19 @@ export class AccountantService implements OnModuleInit {
     const unique = [...new Set((ids ?? []).map(Number).filter((id) => Number.isFinite(id)))];
     if (!unique.length) throw new BadRequestException('Select at least one student.');
     let removed = 0;
+    let kept = 0;
     for (const id of unique) {
       const enrollment = await this.enrollmentRepo.findOne({ where: { id, status: 'active' } });
       if (!enrollment) continue;
+      if (enrollment.type === 'feeding' && await this.studentIsP1(enrollment.student_id)) {
+        kept++;
+        continue;
+      }
       enrollment.status = 'archived';
       await this.enrollmentRepo.save(enrollment);
       removed++;
     }
-    return { removed };
+    return { removed, kept };
   }
 
   // ─── Accepted class-list copy ────────────────────────────────────────────────
@@ -547,6 +621,7 @@ export class AccountantService implements OnModuleInit {
   // expires_on falls within [today, today+daysAhead]. Shape matches the
   // enrollment screens (meal_type derived from the cell key).
   async getExpiringEnrollments(daysAhead = 3) {
+    await this.ensureP1Breakfast();
     const today = new Date();
     const cutoff = new Date();
     cutoff.setDate(today.getDate() + daysAhead);
@@ -555,6 +630,7 @@ export class AccountantService implements OnModuleInit {
 
     const [rows, term] = await Promise.all([this.rawEnrollments(), this.currentTerm()]);
     const out: any[] = [];
+    const breakfastListed = new Set<number>();
     for (const r of rows) {
       const payments = r.type === 'feeding'
         ? feedingCellsForTerm(r.payments, term?.id ?? null)
@@ -562,18 +638,42 @@ export class AccountantService implements OnModuleInit {
       for (const [key, val] of Object.entries<any>(payments)) {
         if (!val?.expires_on) continue;
         if (val.expires_on >= todayStr && val.expires_on <= cutoffStr) {
+          const meal = r.type === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null;
+          if (meal === 'breakfast') breakfastListed.add(Number(r.id));
           out.push({
             ...this.presentEnrollment(r, term),
             cell_key: key,
+            row_key: `${r.id}:${key}`,
             cell_label: this.cellLabel(r.type, key),
-            meal_type: r.type === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null,
+            meal_type: meal,
             expiry_date: val.expires_on,
             paid_on: val.paid_on,
+            unpaid: false,
           });
         }
       }
     }
-    out.sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+
+    // P1 breakfast is required. A pupil with no breakfast covering today is
+    // included even when nothing is about to expire. Lunch is not.
+    for (const r of rows) {
+      if (r.type !== 'feeding' || !isP1Level(r.p_level_name)) continue;
+      if (breakfastListed.has(Number(r.id))) continue;
+      const payments = feedingCellsForTerm(r.payments, term?.id ?? null);
+      if (breakfastCoversToday(payments, todayStr)) continue;
+      out.push({
+        ...this.presentEnrollment(r, term),
+        cell_key: 'unpaid-breakfast',
+        row_key: `${r.id}:unpaid-breakfast`,
+        cell_label: 'Breakfast not paid',
+        meal_type: 'breakfast',
+        expiry_date: '',
+        paid_on: null,
+        unpaid: true,
+      });
+    }
+
+    out.sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
     return out;
   }
 

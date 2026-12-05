@@ -102,6 +102,17 @@ function classLabel(e: Enrollment): string {
 function pLevelName(e: Enrollment): string {
   return e.student?.current_class?.p_level?.name ?? "";
 }
+function isP1(e: Enrollment): boolean {
+  const name = pLevelName(e).trim().replace(/\s+/g, " ").toUpperCase();
+  return name === "P1" || name === "PRIMARY 1" || name === "PRIMARY1";
+}
+function breakfastCovering(e: Enrollment): boolean {
+  const today = new Date().toISOString().split("T")[0];
+  return [1, 2, 3, 4].some((month) => {
+    const expires = e.payments?.[`${month}B`]?.expires_on;
+    return !!expires && expires >= today;
+  });
+}
 
 export function FeedingEnrollment() {
   const navigate = useNavigate();
@@ -175,6 +186,8 @@ export function FeedingEnrollment() {
     const matchClass = classFilter === "all" || classLabel(e) === classFilter;
     return matchSearch && matchPLevel && matchClass;
   });
+  const p1Pupils = enrollments.filter(isP1);
+  const p1BreakfastUnpaid = p1Pupils.filter((e) => !breakfastCovering(e)).length;
 
   const today = new Date();
   const soonCutoff = new Date(); soonCutoff.setDate(today.getDate() + 5);
@@ -289,6 +302,10 @@ export function FeedingEnrollment() {
   };
 
   const handleWaive = async (e: Enrollment) => {
+    if (isP1(e)) {
+      toast.error("P1 breakfast is required, so this pupil stays on school feeding. Lunch can stay unticked.");
+      return;
+    }
     try {
       await api.delete(`/api/v1/accountant/enrollments/${e.id}`);
       toast.success(`${e.student?.name ?? 'Student'} removed from feeding`);
@@ -299,10 +316,11 @@ export function FeedingEnrollment() {
     }
   };
 
-  const selectedInView = selectedIds.filter((id) => filtered.some((e) => e.id === id));
-  const allVisibleSelected = filtered.length > 0 && filtered.every((e) => selectedIds.includes(e.id));
+  const removable = filtered.filter((e) => !isP1(e));
+  const selectedInView = selectedIds.filter((id) => removable.some((e) => e.id === id));
+  const allVisibleSelected = removable.length > 0 && removable.every((e) => selectedIds.includes(e.id));
   const toggleAll = () => {
-    const visibleIds = filtered.map((e) => e.id);
+    const visibleIds = removable.map((e) => e.id);
     setSelectedIds((prev) => allVisibleSelected
       ? prev.filter((id) => !visibleIds.includes(id))
       : Array.from(new Set([...prev, ...visibleIds])));
@@ -314,8 +332,9 @@ export function FeedingEnrollment() {
     if (!selectedInView.length) return;
     setRemoving(true);
     try {
-      const res = await api.post<{ removed: number }>('/api/v1/accountant/enrollments/bulk-remove', { ids: selectedInView });
-      toast.success(`${res?.removed ?? selectedInView.length} student${selectedInView.length === 1 ? '' : 's'} removed from feeding`);
+      const res = await api.post<{ removed: number; kept?: number }>('/api/v1/accountant/enrollments/bulk-remove', { ids: selectedInView });
+      const kept = res?.kept ?? 0;
+      toast.success(`${res?.removed ?? selectedInView.length} student${(res?.removed ?? selectedInView.length) === 1 ? '' : 's'} removed from feeding${kept ? `. ${kept} P1 pupil${kept === 1 ? '' : 's'} stayed, because breakfast is required.` : ''}`);
       setSelectedIds((ids) => ids.filter((id) => !selectedInView.includes(id)));
       setConfirmRemove(false);
       load();
@@ -355,7 +374,7 @@ export function FeedingEnrollment() {
           </Button>
           <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>School Feeding</h1>
           <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-            Click a student's name for their profile. Breakfast and lunch months belong to the open term only.
+            Click a student's name for their profile. Every P1 pupil is enrolled for breakfast. Lunch is optional.
           </p>
         </div>
         <div className="flex gap-2">
@@ -419,6 +438,20 @@ export function FeedingEnrollment() {
           </Card>
         ))}
       </div>
+
+      <Card style={{ borderColor: "var(--border)" }}>
+        <CardContent className="p-5">
+          <p className="font-semibold" style={{ color: "var(--dark-gray)" }}>P1 default</p>
+          <p className="text-sm mt-1" style={{ color: "var(--dark-gray)" }}>
+            Breakfast is required for every P1 pupil, so they are enrolled in school feeding automatically. Lunch is optional and is ticked only when the family takes it.
+          </p>
+          <p className="text-sm mt-2" style={{ color: "var(--mid-gray)" }}>
+            {p1Pupils.length === 0
+              ? "P1 pupils are added here automatically once their class is in the open year."
+              : `${p1Pupils.length} P1 pupil${p1Pupils.length === 1 ? "" : "s"} enrolled${p1BreakfastUnpaid ? ` · ${p1BreakfastUnpaid} ha${p1BreakfastUnpaid === 1 ? "s" : "ve"} not paid breakfast` : " · breakfast is paid"}. Pupils who have not paid breakfast are included when you generate a communiqué.`}
+          </p>
+        </CardContent>
+      </Card>
 
       <Card style={{ borderColor: "var(--border)" }}>
         <CardContent className="p-4">
@@ -511,7 +544,9 @@ export function FeedingEnrollment() {
                   {filtered.map((e, index) => (
                     <TableRow key={e.id} style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
                       <TableCell className="sticky left-0 z-20" style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
-                        <Checkbox checked={selectedIds.includes(e.id)} onCheckedChange={() => toggleOne(e.id)} aria-label={`Select ${e.student?.name ?? "student"} for removal`} />
+                        <Checkbox checked={!isP1(e) && selectedIds.includes(e.id)} disabled={isP1(e)}
+                          onCheckedChange={() => { if (!isP1(e)) toggleOne(e.id); }}
+                          aria-label={isP1(e) ? `${e.student?.name ?? "Pupil"} stays on feeding because P1 breakfast is required` : `Select ${e.student?.name ?? "student"} for removal`} />
                       </TableCell>
                       <TableCell className="font-medium sticky left-16 z-10"
                         style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
@@ -521,6 +556,11 @@ export function FeedingEnrollment() {
                           aria-label={`Open profile for ${e.student?.name ?? "student"}`}>
                           {e.student?.name ?? "—"}
                         </button>
+                        {isP1(e) && (
+                          <div className="text-[10px] font-semibold mt-0.5" style={{ color: breakfastCovering(e) ? "var(--success-green)" : "var(--warning-amber)" }}>
+                            Breakfast {breakfastCovering(e) ? "paid" : "required"} · lunch optional
+                          </div>
+                        )}
                         {savingId === e.id && <Loader2 className="inline ml-2 h-3 w-3 animate-spin" />}
                       </TableCell>
                       <TableCell>
@@ -565,9 +605,16 @@ export function FeedingEnrollment() {
                             <Button variant="ghost" size="sm"><MoreVertical size={16} /></Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem className="text-red-600" onClick={() => handleWaive(e)}>
-                              Remove from Feeding
-                            </DropdownMenuItem>
+                            {!isP1(e) && (
+                              <DropdownMenuItem className="text-red-600" onClick={() => handleWaive(e)}>
+                                Remove from Feeding
+                              </DropdownMenuItem>
+                            )}
+                            {isP1(e) && (
+                              <DropdownMenuItem disabled>
+                                P1 breakfast stays enrolled
+                              </DropdownMenuItem>
+                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </TableCell>

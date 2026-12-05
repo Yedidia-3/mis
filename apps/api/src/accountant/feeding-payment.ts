@@ -21,6 +21,21 @@ export function roundMoney(value: number): number {
 }
 
 const FEEDING_MONTH = /^[1-4][BL]$/;
+const BREAKFAST_KEYS = ['1B', '2B', '3B', '4B'];
+
+/** P1 is the nursery-to-primary first grade. Names in the school are "P1". */
+export function isP1Level(name: string | null | undefined): boolean {
+  const compact = String(name ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+  return compact === 'P1' || compact === 'PRIMARY 1' || compact === 'PRIMARY1';
+}
+
+/** Breakfast counts as paid while any breakfast month still covers today. Lunch is separate. */
+export function breakfastCoversToday(payments: Record<string, any> | null | undefined, today: string): boolean {
+  return BREAKFAST_KEYS.some((key) => {
+    const expires = payments?.[key]?.expires_on;
+    return typeof expires === 'string' && expires >= today;
+  });
+}
 
 function monthCells(bucket: unknown): Record<string, any> {
   if (!bucket || typeof bucket !== 'object') return {};

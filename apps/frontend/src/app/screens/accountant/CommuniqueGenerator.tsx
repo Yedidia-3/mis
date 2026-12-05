@@ -10,6 +10,8 @@ import { toast } from "sonner";
 
 interface ExpiringEnrollment {
   id: number;
+  row_key?: string;
+  unpaid?: boolean;
   type: 'feeding' | 'transport';
   meal_type: string | null;
   expiry_date: string;
@@ -72,14 +74,19 @@ function getClassName(e: ExpiringEnrollment): string {
   return `${e.student.current_class.p_level?.name ?? ''}${e.student.current_class.name}`;
 }
 
+function rowKey(e: ExpiringEnrollment): string {
+  return e.row_key || `${e.id}:${e.meal_type ?? "row"}`;
+}
+
 function fillTemplate(tpl: string, e: ExpiringEnrollment): string {
   const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const expiry = e.unpaid || !e.expiry_date ? "not yet paid" : fmtDate(e.expiry_date);
   // split/join avoids regex escaping issues with the readable [Field] labels
   return tpl
     .split("[Student Name]").join(e.student?.name ?? "")
     .split("[Class]").join(getClassName(e))
     .split("[Service]").join(getServiceLabel(e))
-    .split("[Expiry Date]").join(fmtDate(e.expiry_date))
+    .split("[Expiry Date]").join(expiry)
     .split("[Today's Date]").join(today);
 }
 
@@ -91,7 +98,7 @@ export function CommuniqueGenerator() {
   const [enrollments, setEnrollments] = useState<ExpiringEnrollment[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterDays, setFilterDays] = useState<string>("3");
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentStep, setCurrentStep] = useState<"select" | "compose">("select");
   const [template, setTemplate] = useState<string>(() => localStorage.getItem(TEMPLATE_KEY) || DEFAULT_TEMPLATE);
   const [perPage, setPerPage] = useState<string>("4");
@@ -114,15 +121,15 @@ export function CommuniqueGenerator() {
   useEffect(() => { localStorage.setItem(TEMPLATE_KEY, template); }, [template]);
 
   const handleSelectAll = (checked: boolean) =>
-    setSelected(checked ? new Set(enrollments.map(e => e.id)) : new Set());
+    setSelected(checked ? new Set(enrollments.map(rowKey)) : new Set());
 
-  const handleSelect = (id: number, checked: boolean) => {
+  const handleSelect = (key: string, checked: boolean) => {
     const next = new Set(selected);
-    if (checked) next.add(id); else next.delete(id);
+    if (checked) next.add(key); else next.delete(key);
     setSelected(next);
   };
 
-  const selectedEnrollments = enrollments.filter(e => selected.has(e.id));
+  const selectedEnrollments = enrollments.filter(e => selected.has(rowKey(e)));
   const selectedCount = selectedEnrollments.length;
   const previewStudent = selectedEnrollments[0] ?? enrollments[0];
 
@@ -220,7 +227,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Write your own message once, then send it to many students — names and details fill in automatically.
+          Write your own message once, then send it to many students — names and details fill in automatically. P1 pupils who have not paid breakfast are included. Lunch is optional, so an unpaid lunch is not listed.
         </p>
       </div>
 
@@ -254,7 +261,7 @@ export function CommuniqueGenerator() {
         <Card style={{ borderColor: "var(--border)" }}>
           <CardHeader>
             <div className="flex items-center justify-between flex-wrap gap-3">
-              <CardTitle>Expiring Enrollments</CardTitle>
+              <CardTitle>Reminders</CardTitle>
               <Select value={filterDays} onValueChange={setFilterDays}>
                 <SelectTrigger className="w-52 h-10"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -271,9 +278,9 @@ export function CommuniqueGenerator() {
             ) : enrollments.length === 0 ? (
               <div className="text-center py-12">
                 <FileText size={48} className="mx-auto mb-3" style={{ color: "var(--mid-gray)" }} />
-                <p className="text-lg font-semibold" style={{ color: "var(--dark-gray)" }}>No Expiring Enrollments</p>
+                <p className="text-lg font-semibold" style={{ color: "var(--dark-gray)" }}>No reminders</p>
                 <p className="text-sm mt-2" style={{ color: "var(--mid-gray)" }}>
-                  No enrollments expiring within the selected timeframe.
+                  Nothing is expiring in this window, and every P1 pupil has paid breakfast.
                 </p>
               </div>
             ) : (
@@ -294,10 +301,10 @@ export function CommuniqueGenerator() {
                     </TableHeader>
                     <TableBody>
                       {enrollments.map((e, index) => (
-                        <TableRow key={e.id} style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
+                        <TableRow key={rowKey(e)} style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
                           <TableCell>
-                            <Checkbox checked={selected.has(e.id)}
-                              onCheckedChange={(checked) => handleSelect(e.id, checked as boolean)} />
+                            <Checkbox checked={selected.has(rowKey(e))}
+                              onCheckedChange={(checked) => handleSelect(rowKey(e), checked as boolean)} />
                           </TableCell>
                           <TableCell className="font-medium" style={{ color: "var(--dark-gray)" }}>{e.student?.name ?? '—'}</TableCell>
                           <TableCell>
@@ -306,8 +313,8 @@ export function CommuniqueGenerator() {
                           </TableCell>
                           <TableCell style={{ color: "var(--dark-gray)" }}>{getServiceLabel(e)}</TableCell>
                           <TableCell className="font-medium"
-                            style={{ color: isExpiredToday(e.expiry_date) ? "var(--danger-red)" : "var(--warning-amber)" }}>
-                            {fmtDate(e.expiry_date)}
+                            style={{ color: e.unpaid || !e.expiry_date || isExpiredToday(e.expiry_date) ? "var(--danger-red)" : "var(--warning-amber)" }}>
+                            {e.unpaid || !e.expiry_date ? "Not paid" : fmtDate(e.expiry_date)}
                           </TableCell>
                         </TableRow>
                       ))}

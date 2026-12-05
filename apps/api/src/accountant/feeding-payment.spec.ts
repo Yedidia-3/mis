@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { feedingCellsForTerm, normalizeFeedingCell, withFeedingTerm } from './feeding-payment';
+import { breakfastCoversToday, feedingCellsForTerm, isP1Level, normalizeFeedingCell, withFeedingTerm } from './feeding-payment';
 
 const prices = { breakfast: 15000, lunch: 20000 };
 
@@ -75,6 +75,16 @@ describe('normalizeFeedingCell', () => {
     expect(feedingCellsForTerm(stored, 4)).toEqual({ '2L': { paid_on: '2026-10-07', months: 1 } });
     expect(feedingCellsForTerm(stored, 5)).toEqual({});
     expect(feedingCellsForTerm(withFeedingTerm(stored, 5, { '1B': { paid_on: '2027-01-07', months: 1 } }), 4)['2L']).toBeTruthy();
+  });
+
+  it('treats P1 breakfast as paid only while a breakfast month still covers today', () => {
+    expect(isP1Level('P1')).toBe(true);
+    expect(isP1Level('p1')).toBe(true);
+    expect(isP1Level('P2')).toBe(false);
+    const today = '2026-12-05';
+    expect(breakfastCoversToday({ '1B': { expires_on: '2026-12-05' } }, today)).toBe(true);
+    expect(breakfastCoversToday({ '2L': { expires_on: '2027-01-05' } }, today)).toBe(false);
+    expect(breakfastCoversToday({ '1B': { expires_on: '2026-12-04' } }, today)).toBe(false);
   });
 
   it('leaves older ticks that have no payment kind unchanged', () => {
