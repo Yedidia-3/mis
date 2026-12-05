@@ -7,7 +7,8 @@ import { Zone } from '../entities/zone.entity';
 import { Student } from '../entities/student.entity';
 import { BulkEnrollDto } from './enrollments/dto/bulk-enroll.dto';
 import { CreateEnrollmentDto } from './enrollments/dto/create-enrollment.dto';
-import { FeedingPrices, breakfastCoversToday, describeDueMonths, dueTermMonths, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, monthsOnCell, normalizeFeedingCell, planAllowsMeal, roundMoney, withFeedingTerm } from './feeding-payment';
+import { CalendarMonth, asDateOnly, canonicalKey, describeDueMonths, mergeTermCells, monthsInTerm, presentForGrid, spanMonthNames, unpaidOpenedMonths } from './billing-months';
+import { FeedingPrices, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, normalizeFeedingCell, planAllowsMeal, roundMoney, transportCellsForTerm, withFeedingTerm } from './feeding-payment';
 import { normalizeTransportCell } from './transport-payment';
 import { CreateZoneDto } from './zones/dto/create-zone.dto';
 
@@ -58,8 +59,18 @@ export class AccountantService implements OnModuleInit {
         ON enrollments (student_id, type) 
         WHERE status = 'active'
       `);
+      await this.enrollmentRepo.query(`
+        CREATE TABLE IF NOT EXISTS term_billing_months (
+          id SERIAL PRIMARY KEY,
+          term_id integer NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+          year integer NOT NULL,
+          month integer NOT NULL,
+          opened_at TIMESTAMP NOT NULL DEFAULT now(),
+          CONSTRAINT uq_term_billing_months UNIQUE (term_id, year, month)
+        )
+      `);
     } catch {
-      // Index might already exist
+      // Index or table might already exist, or the database is not ready yet.
     }
   }
 
@@ -149,11 +160,11 @@ export class AccountantService implements OnModuleInit {
     const params: any[] = [];
     let typeClause = '';
     if (type) { params.push(type); typeClause = `AND e.type = $${params.length}`; }
-    const [rows, term] = await Promise.all([
+    const [rows, billing] = await Promise.all([
       this.rawEnrollments(typeClause, params),
-      this.currentTerm(),
+      this.billingContext(),
     ]);
-    return rows.map((r: any) => this.presentEnrollment(r, term));
+    return rows.map((r: any) => this.presentEnrollment(r, billing));
   }
 
   /**
@@ -218,10 +229,10 @@ export class AccountantService implements OnModuleInit {
     return isP1Level(rows[0]?.name);
   }
 
-  /** The term the dean currently has open, if any. Feeding months belong to it. */
-  private async currentTerm(): Promise<{ id: number; name: string; status: string } | null> {
+  /** The term the dean currently has open, if any. Billing months belong to it. */
+  private async currentTerm(): Promise<{ id: number; name: string; status: string; start_date: string; end_date: string } | null> {
     const rows = await this.enrollmentRepo.query(
-      `SELECT t.id, t.name, t.status
+      `SELECT t.id, t.name, t.status, t.start_date, t.end_date
        FROM terms t
        JOIN academic_years ay ON ay.id = t.academic_year_id
        WHERE ay.status = 'active' AND t.status = 'active'
@@ -229,17 +240,76 @@ export class AccountantService implements OnModuleInit {
        LIMIT 1`,
     );
     const row = rows[0];
-    return row ? { id: Number(row.id), name: row.name, status: row.status } : null;
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      name: row.name,
+      status: row.status,
+      start_date: asDateOnly(row.start_date),
+      end_date: asDateOnly(row.end_date),
+    };
   }
 
-  private presentEnrollment(r: any, term: { id: number; name: string; status: string } | null) {
+  private async billingContext(today = new Date().toISOString().split('T')[0]) {
+    const term = await this.currentTerm();
+    const calendar = term ? monthsInTerm(term.start_date, term.end_date) : [];
+    const opened = term ? await this.openedMonths(term.id, calendar) : [];
+    return { term, calendar, opened, today };
+  }
+
+  private async openedMonths(termId: number, calendar: CalendarMonth[]): Promise<CalendarMonth[]> {
+    const rows = await this.enrollmentRepo.query(
+      `SELECT year, month FROM term_billing_months WHERE term_id = $1`,
+      [termId],
+    );
+    const open = new Set(rows.map((row: { year: number; month: number }) => `${Number(row.year)}-${Number(row.month)}`));
+    return calendar.filter((item) => open.has(`${item.year}-${item.month}`));
+  }
+
+  async listBillingMonths() {
+    const { term, calendar, opened } = await this.billingContext();
+    const open = new Set(opened.map((item) => item.key));
+    return {
+      term: term ? { id: term.id, name: term.name, status: term.status, start_date: term.start_date, end_date: term.end_date } : null,
+      months: calendar.map((item) => ({ ...item, opened: open.has(item.key) })),
+    };
+  }
+
+  async openBillingMonth(year: number, month: number) {
+    const term = await this.currentTerm();
+    if (!term) throw new BadRequestException('The dean has not opened a term, so no month can be opened.');
+    const match = monthsInTerm(term.start_date, term.end_date).find((item) => item.year === year && item.month === month);
+    if (!match) throw new BadRequestException('That month is outside the dates of the open term.');
+    await this.enrollmentRepo.query(
+      `INSERT INTO term_billing_months (term_id, year, month)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (term_id, year, month) DO NOTHING`,
+      [term.id, year, month],
+    );
+    return this.listBillingMonths();
+  }
+
+  async closeBillingMonth(year: number, month: number) {
+    const term = await this.currentTerm();
+    if (!term) throw new BadRequestException('The dean has not opened a term.');
+    await this.enrollmentRepo.query(
+      `DELETE FROM term_billing_months WHERE term_id = $1 AND year = $2 AND month = $3`,
+      [term.id, year, month],
+    );
+    return this.listBillingMonths();
+  }
+
+  private presentEnrollment(r: any, billing: { term: { id: number; name: string; status: string } | null; calendar: CalendarMonth[]; opened: CalendarMonth[]; today: string }) {
     const mapped = this.mapEnrollmentRow(r);
-    if (r.type !== 'feeding') return mapped;
+    const kind = r.type === 'transport' ? 'transport' : 'feeding';
+    const stored = kind === 'feeding'
+      ? feedingCellsForTerm(r.payments, billing.term?.id ?? null)
+      : transportCellsForTerm(r.payments, billing.term?.id ?? null);
     return {
       ...mapped,
-      payments: feedingCellsForTerm(r.payments, term?.id ?? null),
-      meal_type: feedingPlanFor(r.p_level_name, r.meal_type),
-      term,
+      payments: presentForGrid(stored, billing.calendar, billing.opened, kind, billing.today),
+      ...(kind === 'feeding' ? { meal_type: feedingPlanFor(r.p_level_name, r.meal_type) } : {}),
+      term: billing.term,
     };
   }
 
@@ -274,15 +344,15 @@ export class AccountantService implements OnModuleInit {
     `);
   }
 
-  // Human label for a payment cell key. Feeding: "1B"->"Month 1 Breakfast".
-  // Transport: "1"->"Month 1".
-  private cellLabel(type: string, key: string): string {
-    const month = key.replace(/[BL]$/, '');
+  private cellLabel(type: string, key: string, calendar: CalendarMonth[]): string {
+    const monthKey = key.replace(/[BL]$/, '');
+    const found = calendar.find((item) => item.key === monthKey);
+    const name = found?.name ?? monthKey;
     if (type === 'feeding') {
       const meal = key.endsWith('B') ? 'Breakfast' : key.endsWith('L') ? 'Lunch' : '';
-      return `Month ${month} ${meal}`.trim();
+      return `${name} ${meal}`.trim();
     }
-    return `Month ${month} Transport`;
+    return `${name} transport`;
   }
 
   private mapEnrollmentRow = (r: any) => ({
@@ -424,37 +494,46 @@ export class AccountantService implements OnModuleInit {
       if (!zone) throw new BadRequestException('Assign a zone before recording a payment.');
       zonePrice = Number(zone.price) || 0;
     }
-    const term = e.type === 'feeding' ? await this.currentTerm() : null;
-    if (e.type === 'feeding' && !term) {
-      throw new BadRequestException('Open a term before recording a feeding payment.');
+    const billing = await this.billingContext();
+    const term = billing.term;
+    if (!term) {
+      throw new BadRequestException('Open a term before recording a payment.');
     }
-    const clean: Record<string, any> = {};
+    if (!billing.opened.length) {
+      throw new BadRequestException('Open a month of this term before recording a payment.');
+    }
+    const kind = e.type === 'transport' ? 'transport' : 'feeding';
+    const openedKeys = new Set(billing.opened.map((item) => item.key));
+    const normalized: Record<string, any> = {};
     for (const [k, v] of Object.entries(payments ?? {})) {
-      if (!v || k === 'terms') continue;
-      if (e.type === 'feeding' && /^[1-4][BL]$/.test(k)) {
-        clean[k] = normalizeFeedingCell(k, v, prices!);
-      } else if (e.type === 'transport' && /^[1-4]$/.test(k)) {
-        clean[k] = normalizeTransportCell(v, zonePrice);
-      } else if (typeof v === 'object' && v.paid_on) {
-        clean[k] = { paid_on: v.paid_on, months: v.months ?? 1, expires_on: v.expires_on };
-      } else {
-        // backward-compatible: a bare truthy becomes a 1-month payment from today
-        const paidOn = new Date().toISOString().split('T')[0];
-        const exp = new Date(); exp.setMonth(exp.getMonth() + 1);
-        clean[k] = { paid_on: paidOn, months: 1, expires_on: exp.toISOString().split('T')[0] };
-      }
+      if (!v || typeof v !== 'object' || v.covered_by || k === 'terms') continue;
+      const mapped = canonicalKey(k, billing.calendar, kind);
+      if (!mapped || !openedKeys.has(mapped.replace(/[BL]$/, ''))) continue;
+      const raw = { ...v };
+      if (raw.unit_price == null || raw.full_amount == null) raw.months = 1;
+      normalized[mapped] = kind === 'feeding'
+        ? normalizeFeedingCell(mapped, raw, prices!)
+        : normalizeTransportCell(raw, zonePrice);
     }
-    if (e.type === 'feeding') {
+    if (kind === 'feeding') {
       const level = await this.studentLevelName(e.student_id);
       const plan = feedingPlanFor(level, e.meal_type);
-      for (const key of Object.keys(clean)) {
+      for (const key of Object.keys(normalized)) {
         const meal = key.endsWith('B') ? 'breakfast' : key.endsWith('L') ? 'lunch' : null;
-        if (meal && !planAllowsMeal(plan, meal)) delete clean[key];
+        if (meal && !planAllowsMeal(plan, meal)) delete normalized[key];
       }
     }
-    e.payments = e.type === 'feeding' ? withFeedingTerm(e.payments, term!.id, clean) : clean;
+    const existing = kind === 'feeding'
+      ? feedingCellsForTerm(e.payments, term.id)
+      : transportCellsForTerm(e.payments, term.id);
+    const stored = mergeTermCells(existing, normalized, billing.calendar, openedKeys, kind);
+    e.payments = withFeedingTerm(e.payments, term.id, stored);
     await this.enrollmentRepo.save(e);
-    return { id, payments: clean, term };
+    return {
+      id,
+      payments: presentForGrid(stored, billing.calendar, billing.opened, kind, billing.today),
+      term,
+    };
   }
 
   async setFeedingPlan(id: number, mealType: string) {
@@ -484,10 +563,17 @@ export class AccountantService implements OnModuleInit {
       enrollment.payments = withFeedingTerm(enrollment.payments, term.id, kept);
     }
     await this.enrollmentRepo.save(enrollment);
+    const billing = await this.billingContext();
     return {
       id,
       meal_type: plan,
-      payments: term ? feedingCellsForTerm(enrollment.payments, term.id) : {},
+      payments: presentForGrid(
+        term ? feedingCellsForTerm(enrollment.payments, term.id) : {},
+        billing.calendar,
+        billing.opened,
+        'feeding',
+        billing.today,
+      ),
     };
   }
 
@@ -706,9 +792,9 @@ export class AccountantService implements OnModuleInit {
     }
   }
 
-  // Expand each enrollment's payment cells; return one row per cell whose
-  // expires_on falls within [today, today+daysAhead]. Shape matches the
-  // enrollment screens (meal_type derived from the cell key).
+  // One row per opened month that is about to expire, plus one row per pupil
+  // for the opened months that were never paid. A month the accountant left
+  // closed is not due.
   async getExpiringEnrollments(daysAhead = 3) {
     await this.ensureP1Breakfast();
     await this.ensureFeedingPlans();
@@ -718,60 +804,64 @@ export class AccountantService implements OnModuleInit {
     const todayStr = today.toISOString().split('T')[0];
     const cutoffStr = cutoff.toISOString().split('T')[0];
 
-    const [rows, term, prices] = await Promise.all([
+    const [rows, billing, prices] = await Promise.all([
       this.rawEnrollments(),
-      this.currentTerm(),
+      this.billingContext(todayStr),
       this.getFeedingPrices(),
     ]);
+    const openedKeys = new Set(billing.opened.map((item) => item.key));
     const out: any[] = [];
-    const breakfastListed = new Set<number>();
     for (const r of rows) {
-      const payments = r.type === 'feeding'
-        ? feedingCellsForTerm(r.payments, term?.id ?? null)
-        : (r.payments ?? {});
-      const plan = r.type === 'feeding' ? feedingPlanFor(r.p_level_name, r.meal_type) : null;
-      for (const [key, val] of Object.entries<any>(payments)) {
-        if (!val?.expires_on) continue;
-        if (val.expires_on >= todayStr && val.expires_on <= cutoffStr) {
-          const meal = r.type === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null;
-          if (meal && plan && !planAllowsMeal(plan, meal)) continue;
-          if (meal === 'breakfast') breakfastListed.add(Number(r.id));
-          const due = describeDueMonths(monthsOnCell(key, Number(val.months) || 1));
-          out.push({
-            ...this.presentEnrollment(r, term),
-            ...this.dueFields(r, meal, due, val, prices),
-            cell_key: key,
-            row_key: `${r.id}:${key}`,
-            cell_label: this.cellLabel(r.type, key),
-            meal_type: meal,
-            expiry_date: val.expires_on,
-            paid_on: val.paid_on,
-            unpaid: false,
-          });
-        }
+      const kind = r.type === 'transport' ? 'transport' : 'feeding';
+      const stored = kind === 'feeding'
+        ? feedingCellsForTerm(r.payments, billing.term?.id ?? null)
+        : transportCellsForTerm(r.payments, billing.term?.id ?? null);
+      const plan = kind === 'feeding' ? feedingPlanFor(r.p_level_name, r.meal_type) : null;
+      const shown = presentForGrid(stored, billing.calendar, billing.opened, kind, todayStr);
+      for (const [key, val] of Object.entries<any>(shown)) {
+        if (val?.covered_by || !val?.expires_on) continue;
+        if (val.expires_on < todayStr || val.expires_on > cutoffStr) continue;
+        const meal = kind === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null;
+        if (meal && plan && !planAllowsMeal(plan, meal)) continue;
+        if (!openedKeys.has(key.replace(/[BL]$/, ''))) continue;
+        const due = describeDueMonths(spanMonthNames(billing.calendar, key.replace(/[BL]$/, ''), Number(val.months) || 1));
+        out.push({
+          ...this.presentEnrollment(r, billing),
+          ...this.dueFields(r, meal, due, val, prices),
+          cell_key: key,
+          row_key: `${r.id}:${key}`,
+          cell_label: this.cellLabel(r.type, key, billing.calendar),
+          meal_type: meal,
+          expiry_date: val.expires_on,
+          paid_on: val.paid_on,
+          unpaid: false,
+        });
       }
-    }
 
-    // P1 breakfast is required. A pupil with no breakfast covering today is
-    // included even when nothing is about to expire. Lunch is not.
-    for (const r of rows) {
-      if (r.type !== 'feeding' || !isP1Level(r.p_level_name)) continue;
-      if (!planAllowsMeal(feedingPlanFor(r.p_level_name, r.meal_type), 'breakfast')) continue;
-      if (breakfastListed.has(Number(r.id))) continue;
-      const payments = feedingCellsForTerm(r.payments, term?.id ?? null);
-      if (breakfastCoversToday(payments, todayStr)) continue;
-      const due = describeDueMonths(dueTermMonths(payments, 'B', todayStr));
-      out.push({
-        ...this.presentEnrollment(r, term),
-        ...this.dueFields(r, 'breakfast', due, null, prices),
-        cell_key: 'unpaid-breakfast',
-        row_key: `${r.id}:unpaid-breakfast`,
-        cell_label: 'Breakfast not paid',
-        meal_type: 'breakfast',
-        expiry_date: '',
-        paid_on: null,
-        unpaid: true,
-      });
+      const suffixes: { suffix: '' | 'B' | 'L'; meal: 'breakfast' | 'lunch' | null }[] = kind === 'feeding'
+        ? [
+            { suffix: 'B', meal: 'breakfast' },
+            { suffix: 'L', meal: 'lunch' },
+          ]
+        : [{ suffix: '', meal: null }];
+      for (const item of suffixes) {
+        if (item.meal && plan && !planAllowsMeal(plan, item.meal)) continue;
+        const missing = unpaidOpenedMonths(stored, billing.calendar, billing.opened, item.suffix, todayStr);
+        if (!missing.length) continue;
+        const due = describeDueMonths(missing.map((month) => month.name));
+        const token = item.suffix || 'transport';
+        out.push({
+          ...this.presentEnrollment(r, billing),
+          ...this.dueFields(r, item.meal, due, null, prices),
+          cell_key: `unpaid-${token}`,
+          row_key: `${r.id}:unpaid-${token}`,
+          cell_label: item.meal === 'lunch' ? 'Lunch not paid' : item.meal === 'breakfast' ? 'Breakfast not paid' : 'Transport not paid',
+          meal_type: item.meal,
+          expiry_date: '',
+          paid_on: null,
+          unpaid: true,
+        });
+      }
     }
 
     out.sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
@@ -809,15 +899,20 @@ export class AccountantService implements OnModuleInit {
     target.setDate(target.getDate() + days);
     const targetStr = target.toISOString().split('T')[0];
 
-    const [rows, term] = await Promise.all([this.rawEnrollments(), this.currentTerm()]);
+    const [rows, billing] = await Promise.all([this.rawEnrollments(), this.billingContext(targetStr)]);
+    const openedKeys = new Set(billing.opened.map((item) => item.key));
     const out: { studentName: string; type: string; label: string; expires_on: string }[] = [];
     for (const r of rows) {
-      const payments = r.type === 'feeding'
-        ? feedingCellsForTerm(r.payments, term?.id ?? null)
-        : (r.payments ?? {});
-      const plan = r.type === 'feeding' ? feedingPlanFor(r.p_level_name, r.meal_type) : null;
-      for (const [key, val] of Object.entries<any>(payments)) {
-        if (r.type === 'feeding') {
+      const kind = r.type === 'transport' ? 'transport' : 'feeding';
+      const payments = kind === 'feeding'
+        ? feedingCellsForTerm(r.payments, billing.term?.id ?? null)
+        : transportCellsForTerm(r.payments, billing.term?.id ?? null);
+      const shown = presentForGrid(payments, billing.calendar, billing.opened, kind, targetStr);
+      const plan = kind === 'feeding' ? feedingPlanFor(r.p_level_name, r.meal_type) : null;
+      for (const [key, val] of Object.entries<any>(shown)) {
+        if (val?.covered_by) continue;
+        if (!openedKeys.has(key.replace(/[BL]$/, ''))) continue;
+        if (kind === 'feeding') {
           const meal = key.endsWith('B') ? 'breakfast' : key.endsWith('L') ? 'lunch' : null;
           if (meal && plan && !planAllowsMeal(plan, meal)) continue;
         }
@@ -825,7 +920,7 @@ export class AccountantService implements OnModuleInit {
           out.push({
             studentName: r.student_name,
             type: r.type,
-            label: this.cellLabel(r.type, key),
+            label: this.cellLabel(r.type, key, billing.calendar),
             expires_on: val.expires_on,
           });
         }

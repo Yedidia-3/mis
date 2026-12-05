@@ -14,12 +14,14 @@ import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { FeedingProfileDialog } from "./FeedingProfile";
+import { BillingMonth, OpenedMonths, ownPayments } from "./OpenedMonths";
 
 interface PaymentCell {
   paid_on: string;
   months: number;
   expires_on: string;
   kind?: "full" | "partial";
+  covered_by?: string;
   unit_price?: number;
   full_amount?: number;
   amount_paid?: number;
@@ -82,14 +84,6 @@ function cellState(cell?: PaymentCell): "none" | "active" | "soon" | "expired" {
 }
 const STATE_COLOR: Record<string, string> = { active: "var(--success-green)", soon: "var(--warning-amber)", expired: "var(--danger-red)" };
 
-const DURATION_OPTIONS = [
-  { label: "1 month", months: 1 },
-  { label: "2 months", months: 2 },
-  { label: "3 months", months: 3 },
-  { label: "Full term (4 months)", months: 4 },
-];
-
-const MONTHS = [1, 2, 3, 4];
 const MEALS: { key: "B" | "L"; label: string }[] = [
   { key: "B", label: "B" },
   { key: "L", label: "L" },
@@ -131,11 +125,12 @@ function planLabel(plan: FeedingPlan): string {
   if (plan === "lunch") return "Lunch only";
   return "Breakfast & lunch";
 }
-function breakfastCovering(e: Enrollment): boolean {
+function breakfastCovering(e: Enrollment, months: BillingMonth[]): boolean {
+  if (!months.length) return true;
   const today = new Date().toISOString().split("T")[0];
-  return [1, 2, 3, 4].some((month) => {
-    const expires = e.payments?.[`${month}B`]?.expires_on;
-    return !!expires && expires >= today;
+  return months.every((month) => {
+    const cell = e.payments?.[`${month.key}B`];
+    return !!cell && (!cell.expires_on || cell.expires_on >= today);
   });
 }
 
@@ -152,9 +147,9 @@ export function FeedingEnrollment() {
   const [savingPrices, setSavingPrices] = useState(false);
 
   // Payment dialog (opens when ticking an unpaid box)
+  const [billingMonths, setBillingMonths] = useState<BillingMonth[]>([]);
   const [payTarget, setPayTarget] = useState<{ e: Enrollment; key: string; label: string; meal: "B" | "L" } | null>(null);
   const [payDate, setPayDate] = useState("");
-  const [payMonths, setPayMonths] = useState<string>("1");
   const [payKind, setPayKind] = useState<"full" | "partial">("full");
   const [amountPaid, setAmountPaid] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -211,8 +206,9 @@ export function FeedingEnrollment() {
     const matchClass = classFilter === "all" || classLabel(e) === classFilter;
     return matchSearch && matchPLevel && matchClass;
   });
+  const openedMonths = billingMonths.filter((month) => month.opened);
   const p1Pupils = enrollments.filter(isP1);
-  const p1BreakfastUnpaid = p1Pupils.filter((e) => !breakfastCovering(e)).length;
+  const p1BreakfastUnpaid = p1Pupils.filter((e) => !breakfastCovering(e, openedMonths)).length;
 
   const today = new Date();
   const soonCutoff = new Date(); soonCutoff.setDate(today.getDate() + 5);
@@ -238,7 +234,7 @@ export function FeedingEnrollment() {
     try {
       const saved = await api.put<{ payments: Record<string, PaymentCell> }>(
         `/api/v1/accountant/enrollments/${e.id}/payments`,
-        { payments: next },
+        { payments: ownPayments(next) },
       );
       if (saved?.payments) {
         setEnrollments(prev => prev.map(x => x.id === e.id ? { ...x, payments: saved.payments } : x));
@@ -295,7 +291,7 @@ export function FeedingEnrollment() {
     }
   };
 
-  const onToggle = (e: Enrollment, month: number, meal: "B" | "L") => {
+  const onToggle = (e: Enrollment, month: BillingMonth, meal: "B" | "L") => {
     if (!takesMeal(e, meal)) {
       toast.error(meal === "L" ? "This pupil does not take lunch." : "This pupil does not take breakfast.");
       return;
@@ -304,8 +300,13 @@ export function FeedingEnrollment() {
       toast.error("Open a term before recording a feeding payment.");
       return;
     }
-    const key = `${month}${meal}`;
-    if (e.payments?.[key]) {
+    const key = `${month.key}${meal}`;
+    const existing = e.payments?.[key];
+    if (existing?.covered_by) {
+      toast.error(`This ${month.name} payment is already covered by ${existing.covered_by}.`);
+      return;
+    }
+    if (existing) {
       const next = { ...e.payments };
       delete next[key];
       savePayments(e, next);
@@ -317,17 +318,16 @@ export function FeedingEnrollment() {
       }
       setPayTarget({
         e, key, meal,
-        label: `${e.student?.name ?? ''} · Month ${month} ${meal === 'B' ? 'Breakfast' : 'Lunch'}`,
+        label: `${e.student?.name ?? ''} · ${month.name} ${meal === 'B' ? 'Breakfast' : 'Lunch'}`,
       });
       setPayDate(defaultFeedingDate());
-      setPayMonths("1");
       setPayKind("full");
       setAmountPaid("");
     }
   };
 
   const unitPrice = payTarget ? (payTarget.meal === "B" ? prices.breakfast : prices.lunch) : 0;
-  const fullAmount = roundMoney(unitPrice * (+payMonths || 1));
+  const fullAmount = roundMoney(unitPrice);
   const paidNumber = roundMoney(Number(amountPaid));
   const partialInvalid = payKind === "partial" && (!(paidNumber > 0) || paidNumber > fullAmount);
   const balance = payKind === "partial" && paidNumber > 0 && paidNumber <= fullAmount
@@ -336,12 +336,10 @@ export function FeedingEnrollment() {
 
   const confirmPayment = () => {
     if (!payTarget || !payDate || partialInvalid || !(unitPrice > 0)) return;
-    const months = +payMonths;
-    // Omit the price snapshot so the server loads the saved meal price.
     const cell: PaymentCell = {
       paid_on: payDate,
-      months,
-      expires_on: addMonths(payDate, months),
+      months: 1,
+      expires_on: addMonths(payDate, 1),
       kind: payKind,
       ...(payKind === "partial" ? { amount_paid: paidNumber } : {}),
     };
@@ -395,7 +393,7 @@ export function FeedingEnrollment() {
   };
 
   const handleExport = () => {
-    const header = "Name,Class," + MONTHS.flatMap(m => [`M${m} Breakfast`, `M${m} Lunch`]).join(",") + "\n";
+    const header = "Name,Class," + openedMonths.flatMap(m => [`${m.name} Breakfast`, `${m.name} Lunch`]).join(",") + "\n";
     const rows = filtered.map(e => {
       const describe = (cell?: PaymentCell) => {
         if (!cell?.expires_on) return "";
@@ -403,9 +401,9 @@ export function FeedingEnrollment() {
         if (cell.kind === "full") return `full ${cell.full_amount ?? ""} exp ${cell.expires_on}`;
         return `exp ${cell.expires_on}`;
       };
-      const cells = MONTHS.flatMap(m => [
-        takesMeal(e, "B") ? describe(e.payments?.[`${m}B`]) : "",
-        takesMeal(e, "L") ? describe(e.payments?.[`${m}L`]) : "",
+      const cells = openedMonths.flatMap(m => [
+        takesMeal(e, "B") ? describe(e.payments?.[`${m.key}B`]) : "",
+        takesMeal(e, "L") ? describe(e.payments?.[`${m.key}L`]) : "",
       ]);
       return `"${e.student?.name ?? ''}","${classLabel(e)}",${cells.map(c => `"${c}"`).join(",")}`;
     }).join("\n");
@@ -447,7 +445,7 @@ export function FeedingEnrollment() {
         <CardContent className="p-5">
           <p className="font-semibold" style={{ color: "var(--dark-gray)" }}>Meal prices</p>
           <p className="text-sm mt-1 mb-4" style={{ color: "var(--mid-gray)" }}>
-            Set these once. A breakfast tick loads the breakfast amount, a lunch tick loads the lunch amount, multiplied by the months selected.
+            Set these once. Each opened month is charged on its own: breakfast at the breakfast price, lunch at the lunch price.
           </p>
           <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
             <div>
@@ -502,20 +500,12 @@ export function FeedingEnrollment() {
           <p className="text-sm mt-2" style={{ color: "var(--mid-gray)" }}>
             {p1Pupils.length === 0
               ? "P1 pupils are added here automatically once their class is in the open year."
-              : `${p1Pupils.length} P1 pupil${p1Pupils.length === 1 ? "" : "s"} enrolled${p1BreakfastUnpaid ? ` · ${p1BreakfastUnpaid} ha${p1BreakfastUnpaid === 1 ? "s" : "ve"} not paid breakfast` : " · breakfast is paid"}. Pupils who have not paid breakfast are included when you generate a communiqué.`}
+              : `${p1Pupils.length} P1 pupil${p1Pupils.length === 1 ? "" : "s"} enrolled${openedMonths.length === 0 ? "" : p1BreakfastUnpaid ? ` · ${p1BreakfastUnpaid} ha${p1BreakfastUnpaid === 1 ? "s" : "ve"} not paid breakfast` : " · breakfast is paid"}. Pupils who have not paid an open month are included when you generate a communiqué.`}
           </p>
         </CardContent>
       </Card>
 
-      <Card style={{ borderColor: "var(--border)" }}>
-        <CardContent className="p-4">
-          <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
-            {termName
-              ? `Payment months on this page, and on each student profile, are for ${termName} only. Closing the term keeps them with it. The next term starts with an empty grid.`
-              : "No term is open. Month-by-month feeding payments appear only for the current term, so ticks stay locked until the dean opens one."}
-          </p>
-        </CardContent>
-      </Card>
+      <OpenedMonths onMonths={setBillingMonths} onChanged={load} />
 
       <Card style={{ borderColor: "var(--border)" }}>
         <CardContent className="p-6">
@@ -577,9 +567,9 @@ export function FeedingEnrollment() {
                     </TableHead>
                     <TableHead className="text-white sticky left-16 z-10" style={{ backgroundColor: "var(--navy-blue)" }}>Name</TableHead>
                     <TableHead className="text-white">Class</TableHead>
-                    {MONTHS.map(m => (
-                      <TableHead key={m} className="text-white text-center" colSpan={2}>
-                        {m === 1 ? "1st" : m === 2 ? "2nd" : m === 3 ? "3rd" : "4th"} Month
+                    {openedMonths.map(m => (
+                      <TableHead key={m.key} className="text-white text-center" colSpan={2}>
+                        {m.name}
                       </TableHead>
                     ))}
                     <TableHead className="text-white text-right">Actions</TableHead>
@@ -588,8 +578,8 @@ export function FeedingEnrollment() {
                     <TableHead className="sticky left-0 z-20" style={{ backgroundColor: "var(--navy-blue)" }}></TableHead>
                     <TableHead className="sticky left-16 z-10" style={{ backgroundColor: "var(--navy-blue)" }}></TableHead>
                     <TableHead></TableHead>
-                    {MONTHS.map(m => MEALS.map(meal => (
-                      <TableHead key={`${m}${meal.key}`} className="text-white text-center text-xs">{meal.label}</TableHead>
+                    {openedMonths.map(m => MEALS.map(meal => (
+                      <TableHead key={`${m.key}${meal.key}`} className="text-white text-center text-xs">{meal.label}</TableHead>
                     )))}
                     <TableHead></TableHead>
                   </TableRow>
@@ -613,7 +603,7 @@ export function FeedingEnrollment() {
                         <div className="text-[10px] font-semibold mt-0.5" style={{ color: "var(--mid-gray)" }}>
                           {planLabel(planOf(e))}
                           {isNursery(e) ? " · no lunch" : ""}
-                          {isP1(e) && takesMeal(e, "B") && !breakfastCovering(e) ? " · breakfast not paid" : ""}
+                          {isP1(e) && takesMeal(e, "B") && openedMonths.length > 0 && !breakfastCovering(e, openedMonths) ? " · breakfast not paid" : ""}
                         </div>
                         {savingId === e.id && <Loader2 className="inline ml-2 h-3 w-3 animate-spin" />}
                       </TableCell>
@@ -621,13 +611,15 @@ export function FeedingEnrollment() {
                         <span className="px-2 py-1 rounded text-xs font-semibold text-white"
                           style={{ backgroundColor: "var(--navy-blue)" }}>{classLabel(e)}</span>
                       </TableCell>
-                      {MONTHS.map(m => MEALS.map(meal => {
-                        const key = `${m}${meal.key}`;
+                      {openedMonths.map(m => MEALS.map(meal => {
+                        const key = `${m.key}${meal.key}`;
                         const taken = takesMeal(e, meal.key);
                         const cell = taken ? e.payments?.[key] : undefined;
                         const state = cellState(cell);
                         const title = !taken
                           ? "Not taken"
+                          : cell?.covered_by
+                          ? `Covered by the ${cell.covered_by} payment`
                           : !cell
                           ? "Not paid"
                           : cell.kind === "partial"
@@ -640,7 +632,7 @@ export function FeedingEnrollment() {
                             <div className="flex flex-col items-center gap-0.5" title={title}>
                               <Checkbox
                                 checked={!!cell}
-                                disabled={!termName || !taken}
+                                disabled={!termName || !taken || !!cell?.covered_by}
                                 onCheckedChange={() => onToggle(e, m, meal.key)}
                               />
                               {cell?.kind === "partial" && (
@@ -695,6 +687,7 @@ export function FeedingEnrollment() {
         student={profile?.student ?? null}
         payments={profile?.payments ?? {}}
         termName={termName}
+        months={openedMonths}
         plan={profile ? planOf(profile) : "both"}
         nursery={profile ? isNursery(profile) : false}
         p1={profile ? isP1(profile) : false}
@@ -718,25 +711,11 @@ export function FeedingEnrollment() {
                 Defaults to the 7th. Change it if this payment was on another day.
               </p>
             </div>
-            <div>
-              <Label>Duration</Label>
-              <Select value={payMonths} onValueChange={setPayMonths}>
-                <SelectTrigger className="w-full h-11 mt-2"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {DURATION_OPTIONS.map(o => (
-                    <SelectItem key={o.months} value={String(o.months)}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
             <div className="p-3 rounded-lg" style={{ backgroundColor: "var(--light-gray)" }}>
               <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
-                {payTarget?.meal === "L" ? "Lunch" : "Breakfast"} · {payMonths} month{payMonths === "1" ? "" : "s"}
+                {payTarget?.meal === "L" ? "Lunch" : "Breakfast"} · this month only
               </p>
               <p className="text-lg font-semibold mt-1" style={{ color: "var(--dark-gray)" }}>{rwf(fullAmount)}</p>
-              <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
-                {rwf(unitPrice)} × {payMonths}
-              </p>
             </div>
             <div>
               <Label>Payment</Label>
@@ -775,7 +754,7 @@ export function FeedingEnrollment() {
             {payDate && (
               <div className="p-3 rounded-lg" style={{ backgroundColor: "#F0FDF4" }}>
                 <p className="text-sm" style={{ color: "var(--success-green)" }}>
-                  Paid <strong>{fmtLocal(payDate)}</strong> → expires <strong>{fmtLocal(addMonths(payDate, +payMonths))}</strong>
+                  Paid <strong>{fmtLocal(payDate)}</strong> → expires <strong>{fmtLocal(addMonths(payDate, 1))}</strong>
                 </p>
                 <p className="text-xs mt-1" style={{ color: "#15803D" }}>
                   {payKind === "full"

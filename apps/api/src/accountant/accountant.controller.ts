@@ -18,6 +18,21 @@ import { CreateZoneDto } from './zones/dto/create-zone.dto';
 export class AccountantController {
   constructor(private accountantService: AccountantService) {}
 
+  // Calendar months of the dean's open term. The accountant opens the ones
+  // pupils are still taking. A month left closed is not charged.
+  @Get('billing-months')
+  listBillingMonths() { return this.accountantService.listBillingMonths(); }
+
+  @Post('billing-months')
+  openBillingMonth(@Body('year') year: number, @Body('month') month: number) {
+    return this.accountantService.openBillingMonth(Number(year), Number(month));
+  }
+
+  @Delete('billing-months/:year/:month')
+  closeBillingMonth(@Param('year') year: string, @Param('month') month: string) {
+    return this.accountantService.closeBillingMonth(Number(year), Number(month));
+  }
+
   // Meal prices — set once, then every B/L tick loads them.
   @Get('feeding-prices')
   getFeedingPrices() { return this.accountantService.getFeedingPrices(); }

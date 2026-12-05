@@ -13,6 +13,7 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { BillingMonth, OpenedMonths, ownPayments } from "./OpenedMonths";
 
 interface Zone { id: number; name: string; price: number; }
 
@@ -21,6 +22,7 @@ interface PaymentCell {
   months: number;
   expires_on: string;
   kind?: "full" | "partial";
+  covered_by?: string;
   unit_price?: number;
   full_amount?: number;
   amount_paid?: number;
@@ -77,16 +79,6 @@ function cellState(cell?: PaymentCell): "none" | "active" | "soon" | "expired" {
   return "active";
 }
 const STATE_COLOR: Record<string, string> = { active: "var(--success-green)", soon: "var(--warning-amber)", expired: "var(--danger-red)" };
-const DURATION_OPTIONS = [
-  { label: "1 month", months: 1 },
-  { label: "2 months", months: 2 },
-  { label: "3 months", months: 3 },
-  { label: "Full term (4 months)", months: 4 },
-];
-
-const MONTHS = [1, 2, 3, 4];
-const MONTH_LABEL = ["1st", "2nd", "3rd", "4th"];
-
 function classLabel(e: Enrollment): string {
   const cc = e.student?.current_class;
   if (!cc) return "—";
@@ -105,9 +97,9 @@ export function TransportEnrollment() {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
 
+  const [billingMonths, setBillingMonths] = useState<BillingMonth[]>([]);
   const [payTarget, setPayTarget] = useState<{ e: Enrollment; key: string; label: string } | null>(null);
   const [payDate, setPayDate] = useState("");
-  const [payMonths, setPayMonths] = useState<string>("1");
   const [payKind, setPayKind] = useState<"full" | "partial">("full");
   const [amountPaid, setAmountPaid] = useState("");
 
@@ -200,7 +192,7 @@ export function TransportEnrollment() {
     try {
       const saved = await api.put<{ payments: Record<string, PaymentCell> }>(
         `/api/v1/accountant/enrollments/${e.id}/payments`,
-        { payments: next },
+        { payments: ownPayments(next) },
       );
       if (saved?.payments) {
         setEnrollments(prev => prev.map(x => x.id === e.id ? { ...x, payments: saved.payments } : x));
@@ -213,22 +205,27 @@ export function TransportEnrollment() {
     }
   };
 
-  const onToggle = (e: Enrollment, month: number) => {
+  const openedMonths = billingMonths.filter((month) => month.opened);
+
+  const onToggle = (e: Enrollment, month: BillingMonth) => {
     if (!e.zone_id) { toast.error('Assign a zone before recording payment'); return; }
     const unit = Number(zones.find(z => z.id === e.zone_id)?.price) || 0;
     if (!(unit > 0)) {
       toast.error('Set the zone price before recording a payment.');
       return;
     }
-    const key = `${month}`;
-    if (e.payments?.[key]) {
+    const existing = e.payments?.[month.key];
+    if (existing?.covered_by) {
+      toast.error(`This ${month.name} payment is already covered by ${existing.covered_by}.`);
+      return;
+    }
+    if (existing) {
       const next = { ...e.payments };
-      delete next[key];
+      delete next[month.key];
       savePayments(e, next);
     } else {
-      setPayTarget({ e, key, label: `${e.student?.name ?? ''} · Month ${month} Transport` });
+      setPayTarget({ e, key: month.key, label: `${e.student?.name ?? ''} · ${month.name} transport` });
       setPayDate(defaultPaymentDate());
-      setPayMonths("1");
       setPayKind("full");
       setAmountPaid("");
     }
@@ -237,7 +234,7 @@ export function TransportEnrollment() {
   const unitPrice = payTarget
     ? (Number(zones.find(z => z.id === payTarget.e.zone_id)?.price) || 0)
     : 0;
-  const fullAmount = roundMoney(unitPrice * (+payMonths || 1));
+  const fullAmount = roundMoney(unitPrice);
   const paidNumber = roundMoney(Number(amountPaid));
   const partialInvalid = payKind === "partial" && (!(paidNumber > 0) || paidNumber > fullAmount);
   const balance = payKind === "partial" && paidNumber > 0 && paidNumber <= fullAmount
@@ -246,12 +243,10 @@ export function TransportEnrollment() {
 
   const confirmPayment = () => {
     if (!payTarget || !payDate || partialInvalid || !(unitPrice > 0)) return;
-    const months = +payMonths;
-    // Omit the price snapshot so the server loads the saved zone price.
     const cell: PaymentCell = {
       paid_on: payDate,
-      months,
-      expires_on: addMonths(payDate, months),
+      months: 1,
+      expires_on: addMonths(payDate, 1),
       kind: payKind,
       ...(payKind === "partial" ? { amount_paid: paidNumber } : {}),
     };
@@ -310,7 +305,7 @@ export function TransportEnrollment() {
   };
 
   const handleExport = () => {
-    const header = "Name,Class,Zone," + MONTHS.map(m => `M${m}`).join(",") + "\n";
+    const header = "Name,Class,Zone," + openedMonths.map(m => m.name).join(",") + "\n";
     const rows = filtered.map(e => {
       const describe = (cell?: PaymentCell) => {
         if (!cell?.expires_on) return "";
@@ -318,7 +313,7 @@ export function TransportEnrollment() {
         if (cell.kind === "full") return `full ${cell.full_amount ?? ""} exp ${cell.expires_on}`;
         return `exp ${cell.expires_on}`;
       };
-      const cells = MONTHS.map(m => describe(e.payments?.[`${m}`]));
+      const cells = openedMonths.map(m => describe(e.payments?.[m.key]));
       return `"${e.student?.name ?? ''}","${classLabel(e)}","${zoneName(e.zone_id) ?? ''}",${cells.map(c => `"${c}"`).join(",")}`;
     }).join("\n");
     const blob = new Blob([header + rows], { type: 'text/csv' });
@@ -338,7 +333,7 @@ export function TransportEnrollment() {
           </Button>
           <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Transport</h1>
           <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-            Students are grouped by transport zone. Tick a month to record a full or partial payment from that zone's price.
+            Students are grouped by transport zone. Open the months of this term, then tick a month to record that month's zone price.
           </p>
         </div>
         <div className="flex gap-2">
@@ -352,6 +347,8 @@ export function TransportEnrollment() {
           </Button>
         </div>
       </div>
+
+      <OpenedMonths onMonths={setBillingMonths} onChanged={load} />
 
       {!loading && (zones.length === 0 ? (
         <Card style={{ borderColor: "var(--border)" }}>
@@ -481,8 +478,8 @@ export function TransportEnrollment() {
                     </TableHead>
                     <TableHead className="text-white sticky left-16 z-10" style={{ backgroundColor: "var(--navy-blue)" }}>Name</TableHead>
                     <TableHead className="text-white">Zone</TableHead>
-                    {MONTHS.map((m, i) => (
-                      <TableHead key={m} className="text-white text-center">{MONTH_LABEL[i]} Month</TableHead>
+                    {openedMonths.map((m) => (
+                      <TableHead key={m.key} className="text-white text-center">{m.name}</TableHead>
                     ))}
                     <TableHead className="text-white text-right">Actions</TableHead>
                   </TableRow>
@@ -495,7 +492,7 @@ export function TransportEnrollment() {
                     <Fragment key={e.id}>
                     {showZoneHeader && (
                       <TableRow>
-                        <TableCell colSpan={7} className="py-2" style={{ backgroundColor: "#EEF1F6" }}>
+                        <TableCell colSpan={4 + openedMonths.length} className="py-2" style={{ backgroundColor: "#EEF1F6" }}>
                           <span className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--navy-blue)" }}>{zoneTitle(e)}</span>
                           <span className="text-xs ml-2" style={{ color: "var(--mid-gray)" }}>{zoneCount} student{zoneCount === 1 ? "" : "s"}</span>
                         </TableCell>
@@ -524,10 +521,12 @@ export function TransportEnrollment() {
                           </SelectContent>
                         </Select>
                       </TableCell>
-                      {MONTHS.map(m => {
-                        const cell = e.payments?.[`${m}`];
+                      {openedMonths.map(m => {
+                        const cell = e.payments?.[m.key];
                         const state = cellState(cell);
-                        const title = !cell
+                        const title = cell?.covered_by
+                          ? `Covered by the ${cell.covered_by} payment`
+                          : !cell
                           ? (e.zone_id ? "Not paid" : "Assign a zone first")
                           : cell.kind === "partial"
                             ? `Partial · paid ${rwf(cell.amount_paid ?? 0)} · left ${rwf(cell.balance ?? 0)} · expires ${cell.expires_on}`
@@ -535,11 +534,11 @@ export function TransportEnrollment() {
                               ? `Full · ${rwf(cell.amount_paid ?? cell.full_amount ?? 0)} · expires ${cell.expires_on}`
                               : `Paid ${cell.paid_on} · expires ${cell.expires_on}`;
                         return (
-                          <TableCell key={m} className="text-center">
+                          <TableCell key={m.key} className="text-center">
                             <div className="flex flex-col items-center gap-0.5" title={title}>
                               <Checkbox
                                 checked={!!cell}
-                                disabled={!e.zone_id}
+                                disabled={!e.zone_id || !!cell?.covered_by}
                                 onCheckedChange={() => onToggle(e, m)}
                               />
                               {cell?.kind === "partial" && (
@@ -600,25 +599,11 @@ export function TransportEnrollment() {
                 Defaults to the 7th. Change it if this payment was on another day.
               </p>
             </div>
-            <div>
-              <Label>Duration</Label>
-              <Select value={payMonths} onValueChange={setPayMonths}>
-                <SelectTrigger className="w-full h-11 mt-2"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {DURATION_OPTIONS.map(o => (
-                    <SelectItem key={o.months} value={String(o.months)}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
             <div className="p-3 rounded-lg" style={{ backgroundColor: "var(--light-gray)" }}>
               <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
-                {payTarget ? (zoneName(payTarget.e.zone_id) ?? "Zone") : "Zone"} · {payMonths} month{payMonths === "1" ? "" : "s"}
+                {payTarget ? (zoneName(payTarget.e.zone_id) ?? "Zone") : "Zone"} · this month only
               </p>
               <p className="text-lg font-semibold mt-1" style={{ color: "var(--dark-gray)" }}>{rwf(fullAmount)}</p>
-              <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
-                {rwf(unitPrice)} × {payMonths}
-              </p>
             </div>
             <div>
               <Label>Payment</Label>
@@ -657,7 +642,7 @@ export function TransportEnrollment() {
             {payDate && (
               <div className="p-3 rounded-lg" style={{ backgroundColor: "#F0FDF4" }}>
                 <p className="text-sm" style={{ color: "var(--success-green)" }}>
-                  Paid <strong>{fmtLocal(payDate)}</strong> → expires <strong>{fmtLocal(addMonths(payDate, +payMonths))}</strong>
+                  Paid <strong>{fmtLocal(payDate)}</strong> → expires <strong>{fmtLocal(addMonths(payDate, 1))}</strong>
                 </p>
                 <p className="text-xs mt-1" style={{ color: "#15803D" }}>
                   {payKind === "full"

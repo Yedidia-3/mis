@@ -30,10 +30,10 @@ export class Enrollment {
   @Column({ type: 'date', nullable: true })
   expiry_date: string;
 
-  // Monthly payment grid.
-  //  Feeding  → { terms: { [termId]: { "1B","1L","2B",… } } }
-  //             The open term is the only grid the accountant sees.
-  //  Transport→ keys "1","2","3","4"        (month)
+  // Monthly payment grid, filed per term.
+  //  Keys are calendar months the accountant opened: "2026-09B", "2026-09L",
+  //  and "2026-09" for transport. Older ticks used "1B"…"4L" and "1"…"4";
+  //  those still show on the 1st, 2nd, 3rd and 4th month of the term.
   //  Both store { paid_on, months, expires_on, kind, unit_price,
   //               full_amount, amount_paid, balance } once money is recorded.
   @Column({ type: 'jsonb', default: () => "'{}'" })

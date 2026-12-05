@@ -20,8 +20,8 @@ export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-const FEEDING_MONTH = /^[1-4][BL]$/;
-const BREAKFAST_KEYS = ['1B', '2B', '3B', '4B'];
+const FEEDING_MONTH = /^(?:[1-4]|\d{4}-\d{2})[BL]$/;
+const TRANSPORT_MONTH = /^(?:[1-4]|\d{4}-\d{2})$/;
 
 export type FeedingPlan = 'both' | 'breakfast' | 'lunch';
 
@@ -113,19 +113,24 @@ export function describeDueMonths(months: number[]): { months_due: number; month
 
 /** Breakfast counts as paid while any breakfast month still covers today. Lunch is separate. */
 export function breakfastCoversToday(payments: Record<string, any> | null | undefined, today: string): boolean {
-  return BREAKFAST_KEYS.some((key) => {
-    const expires = payments?.[key]?.expires_on;
+  return Object.entries(payments ?? {}).some(([key, cell]) => {
+    if (!/^(?:[1-4]|\d{4}-\d{2})B$/.test(key)) return false;
+    const expires = cell?.expires_on;
     return typeof expires === 'string' && expires >= today;
   });
 }
 
-function monthCells(bucket: unknown): Record<string, any> {
+function pickCells(bucket: unknown, pattern: RegExp): Record<string, any> {
   if (!bucket || typeof bucket !== 'object') return {};
   const out: Record<string, any> = {};
   for (const [key, value] of Object.entries(bucket as Record<string, any>)) {
-    if (FEEDING_MONTH.test(key) && value && typeof value === 'object') out[key] = value;
+    if (pattern.test(key) && value && typeof value === 'object') out[key] = value;
   }
   return out;
+}
+
+function monthCells(bucket: unknown): Record<string, any> {
+  return pickCells(bucket, FEEDING_MONTH);
 }
 
 /**
@@ -144,6 +149,19 @@ export function feedingCellsForTerm(raw: unknown, termId: number | null): Record
   if (Object.keys(filed).length) return filed;
   if (nested && Object.keys(nested).length) return {};
   return monthCells(payments);
+}
+
+/** Transport months follow the same term filing as feeding. Old flat keys belong to the open term. */
+export function transportCellsForTerm(raw: unknown, termId: number | null): Record<string, any> {
+  if (termId == null) return {};
+  const payments = raw && typeof raw === 'object' ? (raw as Record<string, any>) : {};
+  const nested = payments.terms && typeof payments.terms === 'object'
+    ? (payments.terms as Record<string, any>)
+    : null;
+  const filed = nested ? pickCells(nested[String(termId)], TRANSPORT_MONTH) : {};
+  if (Object.keys(filed).length) return filed;
+  if (nested && Object.keys(nested).length) return {};
+  return pickCells(payments, TRANSPORT_MONTH);
 }
 
 /** Keep every term's grid and replace only the open term with the cells just saved. */

@@ -18,6 +18,7 @@ import { ShuffleSession } from './shuffle-session.entity';
 import { Student } from './student.entity';
 import { Subject } from './subject.entity';
 import { TeachingAssignment } from './teaching-assignment.entity';
+import { TermBillingMonth } from './term-billing-month.entity';
 import { Term } from './term.entity';
 import { User } from './user.entity';
 import { Zone } from './zone.entity';
@@ -51,6 +52,7 @@ export const entities = [
   Subject,
   TeachingAssignment,
   Term,
+  TermBillingMonth,
   User,
   Zone,
 ];
@@ -76,6 +78,8 @@ export {
     Student,
     Subject,
     TeachingAssignment,
-    Term, User,
+    Term,
+    TermBillingMonth,
+    User,
     Zone
 };

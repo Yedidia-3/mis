@@ -40,7 +40,7 @@ const TOKENS: { token: string; label: string; desc: string }[] = [
   { token: "[Student Name]", label: "Student Name", desc: "e.g. Alice Mukamana" },
   { token: "[Class]",        label: "Class",        desc: "e.g. P2A" },
   { token: "[Service]",      label: "Service",      desc: "e.g. Breakfast" },
-  { token: "[Months Due]",   label: "Months Due",   desc: "e.g. 2 months · 1st and 2nd month" },
+  { token: "[Months Due]",   label: "Months Due",   desc: "e.g. 2 months · October and November" },
   { token: "[Amount Due]",   label: "Amount Due",   desc: "e.g. RWF 30,000" },
   { token: "[Expiry Date]",  label: "Expiry Date",  desc: "e.g. 12 Jun 2026" },
   { token: "[Today's Date]", label: "Today's Date", desc: "today's date" },
@@ -269,7 +269,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Everyone listed already has an amount due, so they start selected. Each row shows the service, the term months, and the amount. Continue sits above the list. Nursery pupils are not charged for lunch. P1 pupils who have not paid breakfast are included.
+          Everyone listed already has an amount due, so they start selected. Each row names the service and the opened months, such as October and November. A month the accountant left closed is not charged. Continue sits above the list.
         </p>
       </div>
 

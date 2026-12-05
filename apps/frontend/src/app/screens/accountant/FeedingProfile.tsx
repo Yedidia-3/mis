@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import type { FeedingPlan } from "./FeedingEnrollment";
+import type { BillingMonth } from "./OpenedMonths";
 
 export interface FeedingPaymentCell {
   paid_on: string;
   months: number;
   expires_on: string;
   kind?: "full" | "partial";
+  covered_by?: string;
   unit_price?: number;
   full_amount?: number;
   amount_paid?: number;
@@ -20,13 +22,6 @@ export interface FeedingProfileStudent {
   photo?: string | null;
   current_class: { id: number; name: string; p_level: { id: number; name: string } | null } | null;
 }
-
-const MONTHS = [
-  { n: 1, title: "1st month" },
-  { n: 2, title: "2nd month" },
-  { n: 3, title: "3rd month" },
-  { n: 4, title: "4th month" },
-];
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -79,6 +74,7 @@ export function FeedingProfileDialog({
   student,
   payments,
   termName,
+  months,
   plan,
   nursery,
   p1,
@@ -90,6 +86,7 @@ export function FeedingProfileDialog({
   student: FeedingProfileStudent | null;
   payments: Record<string, FeedingPaymentCell>;
   termName: string | null;
+  months: BillingMonth[];
   plan: FeedingPlan;
   nursery: boolean;
   p1: boolean;
@@ -162,19 +159,21 @@ export function FeedingProfileDialog({
           <p className="text-sm font-semibold" style={{ color: "var(--dark-gray)" }}>Payment history</p>
           <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
             {termName
-              ? `These months are for ${termName} only. A closed term keeps its own payments, and the next term starts empty.`
-              : "Month-by-month payments are shown only for the term that is open. No term is open right now."}
+              ? months.length
+                ? `These are the months opened for ${termName}. A month left closed, including a short December, is not shown and is not charged.`
+                : `No month is open for ${termName} yet. Open September, October, or whichever months pupils are still taking.`
+              : "Payments are shown only for the term the dean has open."}
           </p>
         </div>
 
-        {termName ? (
+        {termName && months.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {MONTHS.map((month) => (
+            {months.map((month) => (
               <MonthCard
-                key={month.n}
-                title={month.title}
-                breakfast={plan === "lunch" ? undefined : payments[`${month.n}B`]}
-                lunch={plan === "breakfast" ? undefined : payments[`${month.n}L`]}
+                key={month.key}
+                title={month.name}
+                breakfast={plan === "lunch" ? undefined : payments[`${month.key}B`]}
+                lunch={plan === "breakfast" ? undefined : payments[`${month.key}L`]}
                 breakfastTaken={plan !== "lunch"}
                 lunchTaken={plan !== "breakfast"}
               />
@@ -182,7 +181,7 @@ export function FeedingProfileDialog({
           </div>
         ) : (
           <div className="rounded-xl border px-4 py-8 text-center text-sm" style={{ borderColor: "var(--border)", color: "var(--mid-gray)" }}>
-            Open a term to see this student's feeding months.
+            {termName ? "Open a month of this term to see payments here." : "Open a term to see this student's feeding months."}
           </div>
         )}
       </DialogContent>
@@ -246,7 +245,9 @@ function MealLine({ label, cell, taken }: { label: string; cell?: FeedingPayment
       : cell.kind === "full"
         ? ` · ${rwf(cell.amount_paid ?? cell.full_amount ?? 0)}`
         : "";
-    const span = cell.months > 1 ? ` · ${cell.months} months` : "";
+    const span = cell.covered_by
+      ? ` · covered by ${cell.covered_by}`
+      : cell.months > 1 ? ` · ${cell.months} months` : "";
     detail = `${when}${until}${money}${span}`;
   }
   return (
