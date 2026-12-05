@@ -39,7 +39,7 @@ const FILTER_OPTIONS = [
 const TOKENS: { token: string; label: string; desc: string }[] = [
   { token: "[Student Name]", label: "Student Name", desc: "e.g. Alice Mukamana" },
   { token: "[Class]",        label: "Class",        desc: "e.g. P2A" },
-  { token: "[Service]",      label: "Service",      desc: "e.g. Breakfast" },
+  { token: "[Service]",      label: "Service",      desc: "Breakfast, Lunch, Transport" },
   { token: "[Payment Services]", label: "Payment Services", desc: "Breakfast, Lunch, Transport" },
   { token: "[Months Due]",   label: "Months Due",   desc: "e.g. 2 months · October and November" },
   { token: "[Amount Due]",   label: "Amount Due",   desc: "e.g. RWF 30,000" },
@@ -93,27 +93,91 @@ function paymentServiceName(e: ExpiringEnrollment): string {
   return "Breakfast";
 }
 
-/** Every service this pupil is selected to pay, once each, in a fixed order. */
-function paymentServices(e: ExpiringEnrollment, rows: ExpiringEnrollment[]): string {
-  const studentId = e.student?.id;
-  const names = new Set<string>();
-  for (const row of rows) {
-    if (studentId != null && row.student?.id !== studentId) continue;
-    if (studentId == null && rowKey(row) !== rowKey(e)) continue;
-    names.add(paymentServiceName(row));
-  }
-  if (!names.size) names.add(paymentServiceName(e));
-  return SERVICE_NAMES.filter((name) => names.has(name)).join(", ");
+interface ServiceDue {
+  name: string;
+  months: string;
+  amount: number | null;
+  expiry: string;
 }
 
-function getServiceLabel(e: ExpiringEnrollment): string {
-  if (e.type === 'feeding') {
-    if (e.meal_type === 'breakfast') return 'Feeding – Breakfast';
-    if (e.meal_type === 'lunch') return 'Feeding – Lunch';
-    return 'Feeding – Breakfast & Lunch';
+interface StudentReminder {
+  key: string;
+  name: string;
+  className: string;
+  services: ServiceDue[];
+}
+
+function studentKey(e: ExpiringEnrollment): string {
+  return e.student?.id != null ? `student:${e.student.id}` : `row:${rowKey(e)}`;
+}
+
+function shortMonths(label: string): string {
+  return label.replace(/^\d+ months? · /, "");
+}
+
+/** One communiqué per pupil, with every service they owe on that same record. */
+function groupStudents(rows: ExpiringEnrollment[]): StudentReminder[] {
+  const order: string[] = [];
+  const map = new Map<string, ExpiringEnrollment[]>();
+  for (const row of rows) {
+    const key = studentKey(row);
+    if (!map.has(key)) {
+      map.set(key, []);
+      order.push(key);
+    }
+    map.get(key)!.push(row);
   }
-  if (e.type === 'transport') return e.zone ? `Transport – ${e.zone.name}` : 'Transport';
-  return e.type;
+  return order.map((key) => {
+    const group = map.get(key)!;
+    const byName = new Map<string, ExpiringEnrollment[]>();
+    for (const row of group) {
+      const name = paymentServiceName(row);
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name)!.push(row);
+    }
+    const services = SERVICE_NAMES.filter((name) => byName.has(name)).map((name) => {
+      const items = byName.get(name)!;
+      const months = [...new Set(items.map((item) => shortMonths(item.months_label || "")).filter(Boolean))].join("; ");
+      const amounts = items.map((item) => item.amount_due).filter((amount): amount is number => amount != null);
+      const dates = [...new Set(items.map((item) => item.unpaid || !item.expiry_date ? "not yet paid" : fmtDate(item.expiry_date)))];
+      return {
+        name,
+        months,
+        amount: amounts.length ? amounts.reduce((sum, amount) => sum + amount, 0) : null,
+        expiry: dates.join(", "),
+      };
+    });
+    return { key, name: group[0].student?.name ?? "—", className: getClassName(group[0]), services };
+  });
+}
+
+function servicesText(student: StudentReminder): string {
+  return student.services.map((service) => service.name).join(", ");
+}
+
+function monthsText(student: StudentReminder): string {
+  return student.services.map((service) => service.months ? `${service.name}: ${service.months}` : service.name).join("; ");
+}
+
+function amountText(student: StudentReminder): string {
+  const amounts = student.services.map((service) => service.amount).filter((amount): amount is number => amount != null);
+  return amounts.length ? rwf(amounts.reduce((sum, amount) => sum + amount, 0)) : "";
+}
+
+function expiryText(student: StudentReminder): string {
+  if (student.services.length <= 1) return student.services[0]?.expiry || "not yet paid";
+  return student.services.map((service) => `${service.name} ${service.expiry}`).join(", ");
+}
+
+function dueSummaryStudent(student: StudentReminder): string {
+  const lines = student.services.map((service) => [
+    service.name,
+    service.months,
+    service.amount != null ? rwf(service.amount) : "",
+    service.expiry,
+  ].filter(Boolean).join(" · "));
+  const total = amountText(student);
+  return lines.join("\n") + (student.services.length > 1 && total ? `\nTotal ${total}` : "");
 }
 
 function getClassName(e: ExpiringEnrollment): string {
@@ -129,26 +193,18 @@ function rwf(n: number): string {
   return `RWF ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 }
 
-function dueSummary(e: ExpiringEnrollment): string {
-  const service = e.service || getServiceLabel(e);
-  const months = e.months_label || "";
-  const money = e.amount_due != null ? rwf(e.amount_due) : "";
-  return [service, months, money].filter(Boolean).join(" · ");
-}
-
-function fillTemplate(tpl: string, e: ExpiringEnrollment, rows: ExpiringEnrollment[] = [e]): string {
+function fillTemplate(tpl: string, student: StudentReminder): string {
   const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-  const expiry = e.unpaid || !e.expiry_date ? "not yet paid" : fmtDate(e.expiry_date);
-  // split/join avoids regex escaping issues with the readable [Field] labels.
   // Payment Services is replaced first so it is not partly eaten by [Service].
+  // Both tokens are the short names together: Breakfast, Lunch, Transport.
   return tpl
-    .split("[Payment Services]").join(paymentServices(e, rows))
-    .split("[Student Name]").join(e.student?.name ?? "")
-    .split("[Class]").join(getClassName(e))
-    .split("[Service]").join(e.service || getServiceLabel(e))
-    .split("[Months Due]").join(e.months_label || "")
-    .split("[Amount Due]").join(e.amount_due != null ? rwf(e.amount_due) : "")
-    .split("[Expiry Date]").join(expiry)
+    .split("[Payment Services]").join(servicesText(student))
+    .split("[Student Name]").join(student.name === "—" ? "" : student.name)
+    .split("[Class]").join(student.className)
+    .split("[Service]").join(servicesText(student))
+    .split("[Months Due]").join(monthsText(student))
+    .split("[Amount Due]").join(amountText(student))
+    .split("[Expiry Date]").join(expiryText(student))
     .split("[Today's Date]").join(today);
 }
 
@@ -157,7 +213,7 @@ function escapeHtml(s: string): string {
 }
 
 export function CommuniqueGenerator() {
-  const [enrollments, setEnrollments] = useState<ExpiringEnrollment[]>([]);
+  const [students, setStudents] = useState<StudentReminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterDays, setFilterDays] = useState<string>("3");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -176,8 +232,9 @@ export function CommuniqueGenerator() {
     try {
       const res = await api.get<any>(`/api/v1/accountant/enrollments/expiring?days=${days}`);
       const list: ExpiringEnrollment[] = Array.isArray(res) ? res : res.data ?? [];
-      setEnrollments(list);
-      setSelected(new Set(list.map(rowKey)));
+      const grouped = groupStudents(list);
+      setStudents(grouped);
+      setSelected(new Set(grouped.map((student) => student.key)));
     } catch {
       toast.error('Failed to load expiring enrollments');
     } finally {
@@ -189,7 +246,7 @@ export function CommuniqueGenerator() {
   useEffect(() => { localStorage.setItem(TEMPLATE_KEY, template); }, [template]);
 
   const handleSelectAll = (checked: boolean) =>
-    setSelected(checked ? new Set(enrollments.map(rowKey)) : new Set());
+    setSelected(checked ? new Set(students.map((student) => student.key)) : new Set());
 
   const handleSelect = (key: string, checked: boolean) => {
     const next = new Set(selected);
@@ -197,9 +254,9 @@ export function CommuniqueGenerator() {
     setSelected(next);
   };
 
-  const selectedEnrollments = enrollments.filter(e => selected.has(rowKey(e)));
-  const selectedCount = selectedEnrollments.length;
-  const previewStudent = selectedEnrollments[0] ?? enrollments[0];
+  const selectedStudents = students.filter((student) => selected.has(student.key));
+  const selectedCount = selectedStudents.length;
+  const previewStudent = selectedStudents[0] ?? students[0];
 
   const insertToken = (token: string) => {
     const ta = textareaRef.current;
@@ -216,25 +273,22 @@ export function CommuniqueGenerator() {
     });
   };
 
-  const isExpiredToday = (expiry: string) => expiry === new Date().toISOString().split('T')[0];
-
   const handlePrint = () => {
     if (selectedCount === 0) { toast.error("Select at least one student"); return; }
 
     const per = Math.max(1, +perPage);
     const single = per === 1;
 
-    // Chunk students into pages of `per`
-    const pages: ExpiringEnrollment[][] = [];
-    for (let i = 0; i < selectedEnrollments.length; i += per) {
-      pages.push(selectedEnrollments.slice(i, i + per));
+    const pages: StudentReminder[][] = [];
+    for (let i = 0; i < selectedStudents.length; i += per) {
+      pages.push(selectedStudents.slice(i, i + per));
     }
 
-    const slipHtml = (e: ExpiringEnrollment) => `
+    const slipHtml = (student: StudentReminder) => `
       <div class="slip">
         <div class="head">JERICHO SCHOOL <span class="sub">— Payment Reminder</span></div>
-        <div class="due">${escapeHtml(dueSummary(e))}</div>
-        <div class="body">${escapeHtml(fillTemplate(template, e, selectedEnrollments)).replace(/\n/g, "<br/>")}</div>
+        <div class="due">${escapeHtml(dueSummaryStudent(student)).replace(/\n/g, "<br/>")}</div>
+        <div class="body">${escapeHtml(fillTemplate(template, student)).replace(/\n/g, "<br/>")}</div>
       </div>`;
 
     const pagesHtml = pages.map(group =>
@@ -280,8 +334,8 @@ export function CommuniqueGenerator() {
 
   const handleDownload = () => {
     if (selectedCount === 0) { toast.error("Select at least one student"); return; }
-    const text = selectedEnrollments.map(e =>
-      dueSummary(e) + "\n\n" + fillTemplate(template, e, selectedEnrollments) + "\n\n" + "—".repeat(40) + "\n\n"
+    const text = selectedStudents.map((student) =>
+      dueSummaryStudent(student) + "\n\n" + fillTemplate(template, student) + "\n\n" + "—".repeat(40) + "\n\n"
     ).join("");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -298,7 +352,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Everyone listed already has an amount due, so they start selected. Each row names the service and the opened months, such as October and November. A month the accountant left closed is not charged. Continue sits above the list.
+          Each pupil is listed once, with every service they owe on that same line: Breakfast, Lunch, Transport. They start selected. A month left closed is not charged. Continue sits above the list.
         </p>
       </div>
 
@@ -342,16 +396,16 @@ export function CommuniqueGenerator() {
             </div>
           </CardHeader>
           <CardContent>
-            {!loading && enrollments.length > 0 && (
+            {!loading && students.length > 0 && (
               <div className="sticky top-0 z-20 -mx-6 px-6 py-3 mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b bg-white"
                 style={{ borderColor: "var(--border)" }}>
                 <div className="flex items-center gap-3">
-                  <Checkbox checked={selected.size === enrollments.length}
+                  <Checkbox checked={selected.size === students.length}
                     onCheckedChange={handleSelectAll}
                     aria-label="Select every pupil who is due" />
                   <div>
                     <p className="font-medium" style={{ color: "var(--dark-gray)" }}>
-                      {selectedCount} of {enrollments.length} selected
+                      {selectedCount} of {students.length} selected
                     </p>
                     <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
                       Everyone listed is due. They start selected.
@@ -368,7 +422,7 @@ export function CommuniqueGenerator() {
               <div className="flex justify-center py-12">
                 <Loader2 className="animate-spin" size={28} style={{ color: "var(--navy-blue)" }} />
               </div>
-            ) : enrollments.length === 0 ? (
+            ) : students.length === 0 ? (
               <div className="text-center py-12">
                 <FileText size={48} className="mx-auto mb-3" style={{ color: "var(--mid-gray)" }} />
                 <p className="text-lg font-semibold" style={{ color: "var(--dark-gray)" }}>No reminders</p>
@@ -383,7 +437,7 @@ export function CommuniqueGenerator() {
                     <TableHeader style={{ backgroundColor: "var(--navy-blue)" }}>
                       <TableRow>
                         <TableHead className="text-white w-12">
-                          <Checkbox checked={enrollments.length > 0 && selected.size === enrollments.length}
+                          <Checkbox checked={students.length > 0 && selected.size === students.length}
                             onCheckedChange={handleSelectAll} />
                         </TableHead>
                         <TableHead className="text-white">Student</TableHead>
@@ -392,27 +446,34 @@ export function CommuniqueGenerator() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {enrollments.map((e, index) => (
-                        <TableRow key={rowKey(e)} style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
+                      {students.map((student, index) => (
+                        <TableRow key={student.key} style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
                           <TableCell>
-                            <Checkbox checked={selected.has(rowKey(e))}
-                              onCheckedChange={(checked) => handleSelect(rowKey(e), checked as boolean)} />
+                            <Checkbox checked={selected.has(student.key)}
+                              onCheckedChange={(checked) => handleSelect(student.key, checked as boolean)} />
                           </TableCell>
-                          <TableCell className="font-medium" style={{ color: "var(--dark-gray)" }}>{e.student?.name ?? '—'}</TableCell>
+                          <TableCell className="font-medium" style={{ color: "var(--dark-gray)" }}>{student.name}</TableCell>
                           <TableCell>
                             <span className="px-2 py-1 rounded text-xs font-semibold text-white"
-                              style={{ backgroundColor: "var(--navy-blue)" }}>{getClassName(e)}</span>
+                              style={{ backgroundColor: "var(--navy-blue)" }}>{student.className}</span>
                           </TableCell>
                           <TableCell>
-                            <div className="font-medium" style={{ color: "var(--dark-gray)" }}>{e.service || getServiceLabel(e)}</div>
-                            <div className="text-sm" style={{ color: "var(--dark-gray)" }}>{e.months_label || "—"}</div>
-                            {e.amount_due != null && (
-                              <div className="text-sm font-semibold" style={{ color: "var(--maroon)" }}>{rwf(e.amount_due)}</div>
-                            )}
-                            <div className="text-xs mt-0.5"
-                              style={{ color: e.unpaid || !e.expiry_date || isExpiredToday(e.expiry_date) ? "var(--danger-red)" : "var(--warning-amber)" }}>
-                              {e.unpaid || !e.expiry_date ? "Not paid" : `Expires ${fmtDate(e.expiry_date)}`}
+                            <div className="font-medium" style={{ color: "var(--dark-gray)" }}>{servicesText(student)}</div>
+                            <div className="mt-1 space-y-1">
+                              {student.services.map((service) => (
+                                <div key={service.name} className="text-sm" style={{ color: "var(--dark-gray)" }}>
+                                  <span className="font-medium">{service.name}</span>
+                                  {service.months ? ` · ${service.months}` : ""}
+                                  {service.amount != null ? ` · ${rwf(service.amount)}` : ""}
+                                  <span className="text-xs ml-1" style={{ color: service.expiry.includes("not yet paid") ? "var(--danger-red)" : "var(--warning-amber)" }}>
+                                    {service.expiry === "not yet paid" ? "Not paid" : service.expiry}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
+                            {student.services.length > 1 && amountText(student) && (
+                              <div className="text-sm font-semibold mt-1" style={{ color: "var(--maroon)" }}>Total {amountText(student)}</div>
+                            )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -476,7 +537,7 @@ export function CommuniqueGenerator() {
                 <CardTitle>Live Preview</CardTitle>
                 {previewStudent && (
                   <span className="text-xs" style={{ color: "var(--mid-gray)" }}>
-                    Showing: <strong style={{ color: "var(--dark-gray)" }}>{previewStudent.student?.name}</strong>
+                    Showing: <strong style={{ color: "var(--dark-gray)" }}>{previewStudent.name}</strong>
                   </span>
                 )}
               </div>
@@ -490,10 +551,10 @@ export function CommuniqueGenerator() {
                 </div>
                 <div className="h-0.5 my-4" style={{ backgroundColor: "var(--gold)" }} />
                 {previewStudent && (
-                  <p className="text-sm font-semibold mb-3" style={{ color: "var(--dark-gray)" }}>{dueSummary(previewStudent)}</p>
+                  <p className="text-sm font-semibold mb-3 whitespace-pre-wrap" style={{ color: "var(--dark-gray)" }}>{dueSummaryStudent(previewStudent)}</p>
                 )}
                 <p className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: "var(--dark-gray)" }}>
-                  {previewStudent ? fillTemplate(template, previewStudent, selectedEnrollments.length ? selectedEnrollments : enrollments) : "Select students to preview."}
+                  {previewStudent ? fillTemplate(template, previewStudent) : "Select students to preview."}
                 </p>
               </div>
 
