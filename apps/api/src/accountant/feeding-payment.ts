@@ -23,10 +23,38 @@ export function roundMoney(value: number): number {
 const FEEDING_MONTH = /^[1-4][BL]$/;
 const BREAKFAST_KEYS = ['1B', '2B', '3B', '4B'];
 
+export type FeedingPlan = 'both' | 'breakfast' | 'lunch';
+
+/** Nursery levels are N1–N3, or a name that starts with Nursery, KG, Baby, Middle, or Top. */
+export function isNurseryLevel(name: string | null | undefined): boolean {
+  const compact = String(name ?? '').toUpperCase().replace(/\s+/g, '');
+  return /^(N\d|NURSERY|KG|BABY|MIDDLE|TOP)/.test(compact);
+}
+
 /** P1 is the nursery-to-primary first grade. Names in the school are "P1". */
 export function isP1Level(name: string | null | undefined): boolean {
   const compact = String(name ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
   return compact === 'P1' || compact === 'PRIMARY 1' || compact === 'PRIMARY1';
+}
+
+/**
+ * Which meals this pupil takes.
+ * Nursery never takes lunch. P1 always takes breakfast, and lunch only when chosen.
+ * Anyone else with no recorded choice takes both, which is how the grid worked before.
+ */
+export function feedingPlanFor(levelName: string | null | undefined, stored: string | null | undefined): FeedingPlan {
+  if (isNurseryLevel(levelName)) return 'breakfast';
+  if (stored === 'breakfast' || stored === 'lunch' || stored === 'both') {
+    if (isP1Level(levelName) && stored === 'lunch') return 'breakfast';
+    return stored;
+  }
+  if (isP1Level(levelName)) return 'breakfast';
+  return 'both';
+}
+
+export function planAllowsMeal(plan: FeedingPlan, meal: 'breakfast' | 'lunch'): boolean {
+  if (meal === 'breakfast') return plan !== 'lunch';
+  return plan !== 'breakfast';
 }
 
 /** Breakfast counts as paid while any breakfast month still covers today. Lunch is separate. */

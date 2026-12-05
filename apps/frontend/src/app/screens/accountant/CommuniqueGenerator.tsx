@@ -227,7 +227,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Write your own message once, then send it to many students — names and details fill in automatically. P1 pupils who have not paid breakfast are included. Lunch is optional, so an unpaid lunch is not listed.
+          Write your own message once, then send it to many students — names and details fill in automatically. A pupil is reminded only for the meals they take. Nursery pupils are not charged for lunch. P1 pupils who have not paid breakfast are included.
         </p>
       </div>
 

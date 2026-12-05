@@ -84,6 +84,11 @@ export class AccountantController {
     return this.accountantService.updateEnrollment(+id, dto);
   }
 
+  @Put('enrollments/:id/meal')
+  setFeedingPlan(@Param('id') id: string, @Body('meal_type') mealType: string) {
+    return this.accountantService.setFeedingPlan(+id, mealType);
+  }
+
   @Put('enrollments/:id/payments')
   updatePayments(@Param('id') id: string, @Body('payments') payments: Record<string, any>) {
     return this.accountantService.updatePayments(+id, payments);

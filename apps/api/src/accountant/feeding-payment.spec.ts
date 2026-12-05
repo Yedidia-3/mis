@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { breakfastCoversToday, feedingCellsForTerm, isP1Level, normalizeFeedingCell, withFeedingTerm } from './feeding-payment';
+import { breakfastCoversToday, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, normalizeFeedingCell, planAllowsMeal, withFeedingTerm } from './feeding-payment';
 
 const prices = { breakfast: 15000, lunch: 20000 };
 
@@ -75,6 +75,21 @@ describe('normalizeFeedingCell', () => {
     expect(feedingCellsForTerm(stored, 4)).toEqual({ '2L': { paid_on: '2026-10-07', months: 1 } });
     expect(feedingCellsForTerm(stored, 5)).toEqual({});
     expect(feedingCellsForTerm(withFeedingTerm(stored, 5, { '1B': { paid_on: '2027-01-07', months: 1 } }), 4)['2L']).toBeTruthy();
+  });
+
+  it('keeps nursery on breakfast only and lets other pupils record one meal or both', () => {
+    expect(isNurseryLevel('N1')).toBe(true);
+    expect(isNurseryLevel('Nursery')).toBe(true);
+    expect(isNurseryLevel('Top')).toBe(true);
+    expect(feedingPlanFor('N2', 'both')).toBe('breakfast');
+    expect(feedingPlanFor('P1', null)).toBe('breakfast');
+    expect(feedingPlanFor('P1', 'lunch')).toBe('breakfast');
+    expect(feedingPlanFor('P1', 'both')).toBe('both');
+    expect(feedingPlanFor('P4', null)).toBe('both');
+    expect(feedingPlanFor('P4', 'lunch')).toBe('lunch');
+    expect(planAllowsMeal('breakfast', 'lunch')).toBe(false);
+    expect(planAllowsMeal('lunch', 'breakfast')).toBe(false);
+    expect(planAllowsMeal('both', 'lunch')).toBe(true);
   });
 
   it('treats P1 breakfast as paid only while a breakfast month still covers today', () => {

@@ -7,7 +7,7 @@ import { Zone } from '../entities/zone.entity';
 import { Student } from '../entities/student.entity';
 import { BulkEnrollDto } from './enrollments/dto/bulk-enroll.dto';
 import { CreateEnrollmentDto } from './enrollments/dto/create-enrollment.dto';
-import { FeedingPrices, breakfastCoversToday, feedingCellsForTerm, isP1Level, normalizeFeedingCell, roundMoney, withFeedingTerm } from './feeding-payment';
+import { FeedingPrices, breakfastCoversToday, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, normalizeFeedingCell, planAllowsMeal, roundMoney, withFeedingTerm } from './feeding-payment';
 import { normalizeTransportCell } from './transport-payment';
 import { CreateZoneDto } from './zones/dto/create-zone.dto';
 
@@ -142,7 +142,10 @@ export class AccountantService implements OnModuleInit {
   }
 
   async listEnrollments(type?: 'feeding' | 'transport') {
-    if (!type || type === 'feeding') await this.ensureP1Breakfast();
+    if (!type || type === 'feeding') {
+      await this.ensureP1Breakfast();
+      await this.ensureFeedingPlans();
+    }
     const params: any[] = [];
     let typeClause = '';
     if (type) { params.push(type); typeClause = `AND e.type = $${params.length}`; }
@@ -235,8 +238,40 @@ export class AccountantService implements OnModuleInit {
     return {
       ...mapped,
       payments: feedingCellsForTerm(r.payments, term?.id ?? null),
+      meal_type: feedingPlanFor(r.p_level_name, r.meal_type),
       term,
     };
+  }
+
+  /** Nursery never takes lunch. A blank choice becomes the level's default. */
+  private async ensureFeedingPlans(): Promise<void> {
+    const nursery = `UPPER(REPLACE(pl.name, ' ', '')) ~ '^(N[0-9]|NURSERY|KG|BABY|MIDDLE|TOP)'`;
+    const p1 = `UPPER(TRIM(pl.name)) IN ('P1', 'PRIMARY 1', 'PRIMARY1')`;
+    const fromLevel = `
+      FROM students s
+      JOIN classes c ON c.id = s.current_class_id
+      JOIN p_levels pl ON pl.id = c.p_level_id
+      WHERE e.student_id = s.id
+        AND e.type = 'feeding' AND e.status = 'active'
+    `;
+    await this.enrollmentRepo.query(`
+      UPDATE enrollments e
+      SET meal_type = 'breakfast', updated_at = NOW()
+      ${fromLevel}
+        AND (
+          ${nursery}
+          OR (${p1} AND (e.meal_type IS NULL OR e.meal_type = 'lunch'))
+        )
+        AND e.meal_type IS DISTINCT FROM 'breakfast'
+    `);
+    await this.enrollmentRepo.query(`
+      UPDATE enrollments e
+      SET meal_type = 'both', updated_at = NOW()
+      ${fromLevel}
+        AND e.meal_type IS NULL
+        AND NOT (${nursery})
+        AND NOT (${p1})
+    `);
   }
 
   // Human label for a payment cell key. Feeding: "1B"->"Month 1 Breakfast".
@@ -409,9 +444,63 @@ export class AccountantService implements OnModuleInit {
         clean[k] = { paid_on: paidOn, months: 1, expires_on: exp.toISOString().split('T')[0] };
       }
     }
+    if (e.type === 'feeding') {
+      const level = await this.studentLevelName(e.student_id);
+      const plan = feedingPlanFor(level, e.meal_type);
+      for (const key of Object.keys(clean)) {
+        const meal = key.endsWith('B') ? 'breakfast' : key.endsWith('L') ? 'lunch' : null;
+        if (meal && !planAllowsMeal(plan, meal)) delete clean[key];
+      }
+    }
     e.payments = e.type === 'feeding' ? withFeedingTerm(e.payments, term!.id, clean) : clean;
     await this.enrollmentRepo.save(e);
     return { id, payments: clean, term };
+  }
+
+  async setFeedingPlan(id: number, mealType: string) {
+    if (mealType !== 'both' && mealType !== 'breakfast' && mealType !== 'lunch') {
+      throw new BadRequestException('Choose breakfast and lunch, breakfast only, or lunch only.');
+    }
+    const enrollment = await this.enrollmentRepo.findOne({ where: { id, type: 'feeding', status: 'active' } });
+    if (!enrollment) throw new NotFoundException('Feeding enrollment not found');
+    const level = await this.studentLevelName(enrollment.student_id);
+    const plan = feedingPlanFor(level, mealType);
+    if (plan !== mealType) {
+      throw new BadRequestException(
+        isNurseryLevel(level)
+          ? 'Nursery pupils do not take lunch.'
+          : 'P1 breakfast is required. Lunch can be added, but it cannot replace breakfast.',
+      );
+    }
+    enrollment.meal_type = plan;
+    const term = await this.currentTerm();
+    if (term) {
+      const current = feedingCellsForTerm(enrollment.payments, term.id);
+      const kept: Record<string, any> = {};
+      for (const [key, value] of Object.entries(current)) {
+        const meal = key.endsWith('B') ? 'breakfast' : 'lunch';
+        if (planAllowsMeal(plan, meal as 'breakfast' | 'lunch')) kept[key] = value;
+      }
+      enrollment.payments = withFeedingTerm(enrollment.payments, term.id, kept);
+    }
+    await this.enrollmentRepo.save(enrollment);
+    return {
+      id,
+      meal_type: plan,
+      payments: term ? feedingCellsForTerm(enrollment.payments, term.id) : {},
+    };
+  }
+
+  private async studentLevelName(studentId: number): Promise<string | null> {
+    const rows = await this.enrollmentRepo.query(
+      `SELECT pl.name
+       FROM students s
+       JOIN classes c ON c.id = s.current_class_id
+       JOIN p_levels pl ON pl.id = c.p_level_id
+       WHERE s.id = $1`,
+      [studentId],
+    );
+    return rows[0]?.name ?? null;
   }
 
   // Set the transport zone for one enrollment.
@@ -622,6 +711,7 @@ export class AccountantService implements OnModuleInit {
   // enrollment screens (meal_type derived from the cell key).
   async getExpiringEnrollments(daysAhead = 3) {
     await this.ensureP1Breakfast();
+    await this.ensureFeedingPlans();
     const today = new Date();
     const cutoff = new Date();
     cutoff.setDate(today.getDate() + daysAhead);
@@ -635,10 +725,12 @@ export class AccountantService implements OnModuleInit {
       const payments = r.type === 'feeding'
         ? feedingCellsForTerm(r.payments, term?.id ?? null)
         : (r.payments ?? {});
+      const plan = r.type === 'feeding' ? feedingPlanFor(r.p_level_name, r.meal_type) : null;
       for (const [key, val] of Object.entries<any>(payments)) {
         if (!val?.expires_on) continue;
         if (val.expires_on >= todayStr && val.expires_on <= cutoffStr) {
           const meal = r.type === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null;
+          if (meal && plan && !planAllowsMeal(plan, meal)) continue;
           if (meal === 'breakfast') breakfastListed.add(Number(r.id));
           out.push({
             ...this.presentEnrollment(r, term),
@@ -658,6 +750,7 @@ export class AccountantService implements OnModuleInit {
     // included even when nothing is about to expire. Lunch is not.
     for (const r of rows) {
       if (r.type !== 'feeding' || !isP1Level(r.p_level_name)) continue;
+      if (!planAllowsMeal(feedingPlanFor(r.p_level_name, r.meal_type), 'breakfast')) continue;
       if (breakfastListed.has(Number(r.id))) continue;
       const payments = feedingCellsForTerm(r.payments, term?.id ?? null);
       if (breakfastCoversToday(payments, todayStr)) continue;
@@ -691,7 +784,12 @@ export class AccountantService implements OnModuleInit {
       const payments = r.type === 'feeding'
         ? feedingCellsForTerm(r.payments, term?.id ?? null)
         : (r.payments ?? {});
+      const plan = r.type === 'feeding' ? feedingPlanFor(r.p_level_name, r.meal_type) : null;
       for (const [key, val] of Object.entries<any>(payments)) {
+        if (r.type === 'feeding') {
+          const meal = key.endsWith('B') ? 'breakfast' : key.endsWith('L') ? 'lunch' : null;
+          if (meal && plan && !planAllowsMeal(plan, meal)) continue;
+        }
         if (val?.expires_on === targetStr) {
           out.push({
             studentName: r.student_name,

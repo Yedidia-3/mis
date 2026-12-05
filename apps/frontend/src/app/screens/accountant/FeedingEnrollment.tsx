@@ -32,6 +32,7 @@ interface Enrollment {
   id: number;
   student_id: number;
   payments: Record<string, PaymentCell>;
+  meal_type?: "both" | "breakfast" | "lunch" | null;
   term?: { id: number; name: string; status: string } | null;
   student: {
     id: number;
@@ -105,6 +106,30 @@ function pLevelName(e: Enrollment): string {
 function isP1(e: Enrollment): boolean {
   const name = pLevelName(e).trim().replace(/\s+/g, " ").toUpperCase();
   return name === "P1" || name === "PRIMARY 1" || name === "PRIMARY1";
+}
+function isNursery(e: Enrollment): boolean {
+  const name = pLevelName(e).toUpperCase().replace(/\s+/g, "");
+  return /^(N\d|NURSERY|KG|BABY|MIDDLE|TOP)/.test(name);
+}
+export type FeedingPlan = "both" | "breakfast" | "lunch";
+function planOf(e: Enrollment): FeedingPlan {
+  if (isNursery(e)) return "breakfast";
+  if (e.meal_type === "breakfast" || e.meal_type === "lunch" || e.meal_type === "both") {
+    if (isP1(e) && e.meal_type === "lunch") return "breakfast";
+    return e.meal_type;
+  }
+  if (isP1(e)) return "breakfast";
+  return "both";
+}
+function takesMeal(e: Enrollment, meal: "B" | "L"): boolean {
+  const plan = planOf(e);
+  if (meal === "B") return plan !== "lunch";
+  return plan !== "breakfast";
+}
+function planLabel(plan: FeedingPlan): string {
+  if (plan === "breakfast") return "Breakfast only";
+  if (plan === "lunch") return "Lunch only";
+  return "Breakfast & lunch";
 }
 function breakfastCovering(e: Enrollment): boolean {
   const today = new Date().toISOString().split("T")[0];
@@ -250,7 +275,31 @@ export function FeedingEnrollment() {
     }
   };
 
+  const savePlan = async (enrollmentId: number, meal: FeedingPlan) => {
+    const current = enrollments.find((row) => row.id === enrollmentId);
+    if (!current || planOf(current) === meal) return;
+    setSavingId(enrollmentId);
+    try {
+      const saved = await api.put<{ meal_type: FeedingPlan; payments: Record<string, PaymentCell> }>(
+        `/api/v1/accountant/enrollments/${enrollmentId}/meal`,
+        { meal_type: meal },
+      );
+      setEnrollments((prev) => prev.map((row) => row.id === enrollmentId
+        ? { ...row, meal_type: saved.meal_type, payments: saved.payments ?? row.payments }
+        : row));
+      toast.success(`Recorded as ${planLabel(saved.meal_type)}.`);
+    } catch (err: any) {
+      toast.error(err.message ?? "Could not save the meals this pupil takes");
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const onToggle = (e: Enrollment, month: number, meal: "B" | "L") => {
+    if (!takesMeal(e, meal)) {
+      toast.error(meal === "L" ? "This pupil does not take lunch." : "This pupil does not take breakfast.");
+      return;
+    }
     if (!termName) {
       toast.error("Open a term before recording a feeding payment.");
       return;
@@ -354,7 +403,10 @@ export function FeedingEnrollment() {
         if (cell.kind === "full") return `full ${cell.full_amount ?? ""} exp ${cell.expires_on}`;
         return `exp ${cell.expires_on}`;
       };
-      const cells = MONTHS.flatMap(m => [describe(e.payments?.[`${m}B`]), describe(e.payments?.[`${m}L`])]);
+      const cells = MONTHS.flatMap(m => [
+        takesMeal(e, "B") ? describe(e.payments?.[`${m}B`]) : "",
+        takesMeal(e, "L") ? describe(e.payments?.[`${m}L`]) : "",
+      ]);
       return `"${e.student?.name ?? ''}","${classLabel(e)}",${cells.map(c => `"${c}"`).join(",")}`;
     }).join("\n");
     const blob = new Blob([header + rows], { type: 'text/csv' });
@@ -363,6 +415,8 @@ export function FeedingEnrollment() {
     a.href = url; a.download = 'feeding-enrollments.csv'; a.click();
     URL.revokeObjectURL(url);
   };
+
+  const profile = enrollments.find((row) => row.id === profileId) ?? null;
 
   return (
     <div className="space-y-6">
@@ -443,7 +497,7 @@ export function FeedingEnrollment() {
         <CardContent className="p-5">
           <p className="font-semibold" style={{ color: "var(--dark-gray)" }}>P1 default</p>
           <p className="text-sm mt-1" style={{ color: "var(--dark-gray)" }}>
-            Breakfast is required for every P1 pupil, so they are enrolled in school feeding automatically. Lunch is optional and is ticked only when the family takes it.
+            Breakfast is required for every P1 pupil, so they are enrolled in school feeding automatically. Open a pupil's name to record breakfast and lunch, breakfast only, or lunch only. Nursery pupils do not take lunch, so that control stays off and they are not charged for it.
           </p>
           <p className="text-sm mt-2" style={{ color: "var(--mid-gray)" }}>
             {p1Pupils.length === 0
@@ -556,11 +610,11 @@ export function FeedingEnrollment() {
                           aria-label={`Open profile for ${e.student?.name ?? "student"}`}>
                           {e.student?.name ?? "—"}
                         </button>
-                        {isP1(e) && (
-                          <div className="text-[10px] font-semibold mt-0.5" style={{ color: breakfastCovering(e) ? "var(--success-green)" : "var(--warning-amber)" }}>
-                            Breakfast {breakfastCovering(e) ? "paid" : "required"} · lunch optional
-                          </div>
-                        )}
+                        <div className="text-[10px] font-semibold mt-0.5" style={{ color: "var(--mid-gray)" }}>
+                          {planLabel(planOf(e))}
+                          {isNursery(e) ? " · no lunch" : ""}
+                          {isP1(e) && takesMeal(e, "B") && !breakfastCovering(e) ? " · breakfast not paid" : ""}
+                        </div>
                         {savingId === e.id && <Loader2 className="inline ml-2 h-3 w-3 animate-spin" />}
                       </TableCell>
                       <TableCell>
@@ -569,9 +623,12 @@ export function FeedingEnrollment() {
                       </TableCell>
                       {MONTHS.map(m => MEALS.map(meal => {
                         const key = `${m}${meal.key}`;
-                        const cell = e.payments?.[key];
+                        const taken = takesMeal(e, meal.key);
+                        const cell = taken ? e.payments?.[key] : undefined;
                         const state = cellState(cell);
-                        const title = !cell
+                        const title = !taken
+                          ? "Not taken"
+                          : !cell
                           ? "Not paid"
                           : cell.kind === "partial"
                             ? `Partial · paid ${rwf(cell.amount_paid ?? 0)} · left ${rwf(cell.balance ?? 0)} · expires ${cell.expires_on}`
@@ -583,7 +640,7 @@ export function FeedingEnrollment() {
                             <div className="flex flex-col items-center gap-0.5" title={title}>
                               <Checkbox
                                 checked={!!cell}
-                                disabled={!termName}
+                                disabled={!termName || !taken}
                                 onCheckedChange={() => onToggle(e, m, meal.key)}
                               />
                               {cell?.kind === "partial" && (
@@ -635,9 +692,14 @@ export function FeedingEnrollment() {
       <FeedingProfileDialog
         open={profileId != null}
         onOpenChange={(open) => { if (!open) setProfileId(null); }}
-        student={enrollments.find((row) => row.id === profileId)?.student ?? null}
-        payments={enrollments.find((row) => row.id === profileId)?.payments ?? {}}
+        student={profile?.student ?? null}
+        payments={profile?.payments ?? {}}
         termName={termName}
+        plan={profile ? planOf(profile) : "both"}
+        nursery={profile ? isNursery(profile) : false}
+        p1={profile ? isP1(profile) : false}
+        saving={savingId === profileId}
+        onPlan={(meal) => { if (profileId != null) savePlan(profileId, meal); }}
       />
 
       {/* Payment date dialog */}

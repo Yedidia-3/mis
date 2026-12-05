@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../../components/ui/dialog";
+import type { FeedingPlan } from "./FeedingEnrollment";
 
 export interface FeedingPaymentCell {
   paid_on: string;
@@ -66,18 +67,34 @@ const STATE_COLOR: Record<string, string> = {
   none: "var(--mid-gray)",
 };
 
+const PLANS: { id: FeedingPlan; label: string }[] = [
+  { id: "both", label: "Breakfast & lunch" },
+  { id: "breakfast", label: "Breakfast only" },
+  { id: "lunch", label: "Lunch only" },
+];
+
 export function FeedingProfileDialog({
   open,
   onOpenChange,
   student,
   payments,
   termName,
+  plan,
+  nursery,
+  p1,
+  saving,
+  onPlan,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   student: FeedingProfileStudent | null;
   payments: Record<string, FeedingPaymentCell>;
   termName: string | null;
+  plan: FeedingPlan;
+  nursery: boolean;
+  p1: boolean;
+  saving: boolean;
+  onPlan: (plan: FeedingPlan) => void;
 }) {
   const name = student?.name ?? "Student";
   const idLabel = student?.student_id_number?.trim() || (student ? String(student.id) : "—");
@@ -108,6 +125,39 @@ export function FeedingProfileDialog({
           </div>
         </div>
 
+        <div>
+          <p className="text-sm font-semibold" style={{ color: "var(--dark-gray)" }}>Meals taken</p>
+          <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
+            {nursery
+              ? "Nursery pupils do not take lunch, so only breakfast can be recorded."
+              : p1
+                ? "P1 breakfast is required. Add lunch only when the family takes it."
+                : "This choice is saved on the pupil. Months they do not take stay switched off."}
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
+            {PLANS.map((option) => {
+              const locked = (nursery && option.id !== "breakfast") || (p1 && option.id === "lunch");
+              const selected = plan === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  disabled={locked || saving}
+                  onClick={() => onPlan(option.id)}
+                  className="h-11 rounded-md border text-sm font-medium disabled:opacity-50"
+                  style={{
+                    borderColor: selected ? "var(--maroon)" : "var(--border)",
+                    backgroundColor: selected ? "var(--maroon)" : "#FFFFFF",
+                    color: selected ? "#FFFFFF" : "var(--dark-gray)",
+                  }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="mt-2">
           <p className="text-sm font-semibold" style={{ color: "var(--dark-gray)" }}>Payment history</p>
           <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
@@ -123,8 +173,10 @@ export function FeedingProfileDialog({
               <MonthCard
                 key={month.n}
                 title={month.title}
-                breakfast={payments[`${month.n}B`]}
-                lunch={payments[`${month.n}L`]}
+                breakfast={plan === "lunch" ? undefined : payments[`${month.n}B`]}
+                lunch={plan === "breakfast" ? undefined : payments[`${month.n}L`]}
+                breakfastTaken={plan !== "lunch"}
+                lunchTaken={plan !== "breakfast"}
               />
             ))}
           </div>
@@ -155,18 +207,34 @@ function Portrait({ name, photo }: { name: string; photo?: string | null }) {
   );
 }
 
-function MonthCard({ title, breakfast, lunch }: { title: string; breakfast?: FeedingPaymentCell; lunch?: FeedingPaymentCell }) {
+function MonthCard({ title, breakfast, lunch, breakfastTaken, lunchTaken }: {
+  title: string;
+  breakfast?: FeedingPaymentCell;
+  lunch?: FeedingPaymentCell;
+  breakfastTaken: boolean;
+  lunchTaken: boolean;
+}) {
   return (
     <div className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
       <p className="text-sm font-semibold mb-2" style={{ color: "var(--dark-gray)" }}>{title}</p>
-      <MealLine label="Breakfast" cell={breakfast} />
+      <MealLine label="Breakfast" cell={breakfast} taken={breakfastTaken} />
       <div className="h-px my-2" style={{ backgroundColor: "var(--border)" }} />
-      <MealLine label="Lunch" cell={lunch} />
+      <MealLine label="Lunch" cell={lunch} taken={lunchTaken} />
     </div>
   );
 }
 
-function MealLine({ label, cell }: { label: string; cell?: FeedingPaymentCell }) {
+function MealLine({ label, cell, taken }: { label: string; cell?: FeedingPaymentCell; taken: boolean }) {
+  if (!taken) {
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold" style={{ color: "var(--mid-gray)" }}>{label}</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>Not taken</span>
+        </div>
+      </div>
+    );
+  }
   const state = mealState(cell);
   const color = STATE_COLOR[state];
   let detail = "Not paid";
