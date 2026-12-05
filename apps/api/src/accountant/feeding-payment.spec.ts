@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { breakfastCoversToday, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, normalizeFeedingCell, planAllowsMeal, withFeedingTerm } from './feeding-payment';
+import { breakfastCoversToday, describeDueMonths, dueTermMonths, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, monthsOnCell, normalizeFeedingCell, planAllowsMeal, withFeedingTerm } from './feeding-payment';
 
 const prices = { breakfast: 15000, lunch: 20000 };
 
@@ -90,6 +90,17 @@ describe('normalizeFeedingCell', () => {
     expect(planAllowsMeal('breakfast', 'lunch')).toBe(false);
     expect(planAllowsMeal('lunch', 'breakfast')).toBe(false);
     expect(planAllowsMeal('both', 'lunch')).toBe(true);
+  });
+
+  it('names the months and the count that are still due', () => {
+    expect(monthsOnCell('1B', 3)).toEqual([1, 2, 3]);
+    expect(describeDueMonths([1, 2, 3])).toEqual({
+      months_due: 3,
+      months_label: '3 months · 1st, 2nd and 3rd month',
+    });
+    const today = '2026-12-05';
+    expect(dueTermMonths({ '1B': { expires_on: '2026-12-20', months: 2 } }, 'B', today)).toEqual([3, 4]);
+    expect(dueTermMonths({}, 'L', today)).toEqual([1, 2, 3, 4]);
   });
 
   it('treats P1 breakfast as paid only while a breakfast month still covers today', () => {

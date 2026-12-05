@@ -57,6 +57,60 @@ export function planAllowsMeal(plan: FeedingPlan, meal: 'breakfast' | 'lunch'): 
   return plan !== 'breakfast';
 }
 
+const MONTH_NAMES = ['', '1st', '2nd', '3rd', '4th'];
+
+/** Months a recorded tick still covers, counting forward from the month that was ticked. */
+export function coveredTermMonths(
+  payments: Record<string, any> | null | undefined,
+  meal: 'B' | 'L',
+  today: string,
+): number[] {
+  const covered = new Set<number>();
+  for (let month = 1; month <= 4; month++) {
+    const cell = payments?.[`${month}${meal}`];
+    if (!cell?.expires_on || String(cell.expires_on) < today) continue;
+    const span = Math.min(4, Math.max(1, Number(cell.months) || 1));
+    for (let step = 0; step < span && month + step <= 4; step++) covered.add(month + step);
+  }
+  return [...covered].sort((a, b) => a - b);
+}
+
+/** Term months of this meal that are not covered today. */
+export function dueTermMonths(
+  payments: Record<string, any> | null | undefined,
+  meal: 'B' | 'L',
+  today: string,
+): number[] {
+  const covered = new Set(coveredTermMonths(payments, meal, today));
+  const due: number[] = [];
+  for (let month = 1; month <= 4; month++) if (!covered.has(month)) due.push(month);
+  return due;
+}
+
+/** The term months a single expiring tick was paying for. */
+export function monthsOnCell(key: string, months: number): number[] {
+  const start = Number(String(key).replace(/[BL]$/, ''));
+  if (!(start >= 1 && start <= 4)) return [];
+  const span = Math.min(4, Math.max(1, Number(months) || 1));
+  const out: number[] = [];
+  for (let step = 0; step < span && start + step <= 4; step++) out.push(start + step);
+  return out;
+}
+
+export function describeDueMonths(months: number[]): { months_due: number; months_label: string } {
+  const unique = [...new Set(months.filter((n) => n >= 1 && n <= 4))].sort((a, b) => a - b);
+  const count = unique.length;
+  if (!count) return { months_due: 0, months_label: 'No months due' };
+  const names = unique.map((n) => MONTH_NAMES[n]);
+  const list = names.length === 1
+    ? `${names[0]} month`
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} month`;
+  return {
+    months_due: count,
+    months_label: `${count} month${count === 1 ? '' : 's'} · ${list}`,
+  };
+}
+
 /** Breakfast counts as paid while any breakfast month still covers today. Lunch is separate. */
 export function breakfastCoversToday(payments: Record<string, any> | null | undefined, today: string): boolean {
   return BREAKFAST_KEYS.some((key) => {

@@ -7,7 +7,7 @@ import { Zone } from '../entities/zone.entity';
 import { Student } from '../entities/student.entity';
 import { BulkEnrollDto } from './enrollments/dto/bulk-enroll.dto';
 import { CreateEnrollmentDto } from './enrollments/dto/create-enrollment.dto';
-import { FeedingPrices, breakfastCoversToday, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, normalizeFeedingCell, planAllowsMeal, roundMoney, withFeedingTerm } from './feeding-payment';
+import { FeedingPrices, breakfastCoversToday, describeDueMonths, dueTermMonths, feedingCellsForTerm, feedingPlanFor, isNurseryLevel, isP1Level, monthsOnCell, normalizeFeedingCell, planAllowsMeal, roundMoney, withFeedingTerm } from './feeding-payment';
 import { normalizeTransportCell } from './transport-payment';
 import { CreateZoneDto } from './zones/dto/create-zone.dto';
 
@@ -718,7 +718,11 @@ export class AccountantService implements OnModuleInit {
     const todayStr = today.toISOString().split('T')[0];
     const cutoffStr = cutoff.toISOString().split('T')[0];
 
-    const [rows, term] = await Promise.all([this.rawEnrollments(), this.currentTerm()]);
+    const [rows, term, prices] = await Promise.all([
+      this.rawEnrollments(),
+      this.currentTerm(),
+      this.getFeedingPrices(),
+    ]);
     const out: any[] = [];
     const breakfastListed = new Set<number>();
     for (const r of rows) {
@@ -732,8 +736,10 @@ export class AccountantService implements OnModuleInit {
           const meal = r.type === 'feeding' ? (key.endsWith('B') ? 'breakfast' : 'lunch') : null;
           if (meal && plan && !planAllowsMeal(plan, meal)) continue;
           if (meal === 'breakfast') breakfastListed.add(Number(r.id));
+          const due = describeDueMonths(monthsOnCell(key, Number(val.months) || 1));
           out.push({
             ...this.presentEnrollment(r, term),
+            ...this.dueFields(r, meal, due, val, prices),
             cell_key: key,
             row_key: `${r.id}:${key}`,
             cell_label: this.cellLabel(r.type, key),
@@ -754,8 +760,10 @@ export class AccountantService implements OnModuleInit {
       if (breakfastListed.has(Number(r.id))) continue;
       const payments = feedingCellsForTerm(r.payments, term?.id ?? null);
       if (breakfastCoversToday(payments, todayStr)) continue;
+      const due = describeDueMonths(dueTermMonths(payments, 'B', todayStr));
       out.push({
         ...this.presentEnrollment(r, term),
+        ...this.dueFields(r, 'breakfast', due, null, prices),
         cell_key: 'unpaid-breakfast',
         row_key: `${r.id}:unpaid-breakfast`,
         cell_label: 'Breakfast not paid',
@@ -768,6 +776,29 @@ export class AccountantService implements OnModuleInit {
 
     out.sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
     return out;
+  }
+
+  private dueFields(
+    row: any,
+    meal: 'breakfast' | 'lunch' | null,
+    due: { months_due: number; months_label: string },
+    cell: any,
+    prices: FeedingPrices,
+  ) {
+    const service = row.type === 'transport'
+      ? (row.zone_name ? `Transport – ${row.zone_name}` : 'Transport')
+      : meal === 'lunch' ? 'Lunch' : 'Breakfast';
+    let unit = 0;
+    if (row.type === 'transport') unit = Number(row.zone_price) || 0;
+    else if (meal === 'lunch') unit = Number(prices.lunch) || 0;
+    else unit = Number(prices.breakfast) || 0;
+    let amount: number | null = null;
+    if (cell?.kind === 'partial' && cell.balance != null && Number(cell.balance) > 0) {
+      amount = roundMoney(Number(cell.balance));
+    } else if (unit > 0 && due.months_due > 0) {
+      amount = roundMoney(unit * due.months_due);
+    }
+    return { service, months_due: due.months_due, months_label: due.months_label, amount_due: amount };
   }
 
   // ─── Cron helper: fire expiry notifications ──────────────────────────────────

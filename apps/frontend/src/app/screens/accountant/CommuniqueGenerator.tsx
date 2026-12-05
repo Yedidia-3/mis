@@ -12,6 +12,10 @@ interface ExpiringEnrollment {
   id: number;
   row_key?: string;
   unpaid?: boolean;
+  service?: string;
+  months_due?: number;
+  months_label?: string;
+  amount_due?: number | null;
   type: 'feeding' | 'transport';
   meal_type: string | null;
   expiry_date: string;
@@ -35,17 +39,33 @@ const FILTER_OPTIONS = [
 const TOKENS: { token: string; label: string; desc: string }[] = [
   { token: "[Student Name]", label: "Student Name", desc: "e.g. Alice Mukamana" },
   { token: "[Class]",        label: "Class",        desc: "e.g. P2A" },
-  { token: "[Service]",      label: "Service",      desc: "e.g. Feeding – Lunch" },
+  { token: "[Service]",      label: "Service",      desc: "e.g. Breakfast" },
+  { token: "[Months Due]",   label: "Months Due",   desc: "e.g. 2 months · 1st and 2nd month" },
+  { token: "[Amount Due]",   label: "Amount Due",   desc: "e.g. RWF 30,000" },
   { token: "[Expiry Date]",  label: "Expiry Date",  desc: "e.g. 12 Jun 2026" },
   { token: "[Today's Date]", label: "Today's Date", desc: "today's date" },
 ];
 
-const DEFAULT_TEMPLATE =
+const PREVIOUS_TEMPLATE =
 `Dear Parent/Guardian of [Student Name],
 
 This is a friendly reminder that your child's [Service] subscription (Class [Class]) expires on [Expiry Date].
 
 Kindly visit the school accounting office to renew before the expiry date so the service is not interrupted.
+
+Thank you for your cooperation,
+Jericho School — Accounting Office
+[Today's Date]`;
+
+const DEFAULT_TEMPLATE =
+`Dear Parent/Guardian of [Student Name],
+
+[Student Name] (Class [Class]) is due to pay for [Service].
+This covers [Months Due].
+Amount due: [Amount Due].
+Cover: [Expiry Date].
+
+Kindly visit the school accounting office to settle this so the service is not interrupted.
 
 Thank you for your cooperation,
 Jericho School — Accounting Office
@@ -78,6 +98,17 @@ function rowKey(e: ExpiringEnrollment): string {
   return e.row_key || `${e.id}:${e.meal_type ?? "row"}`;
 }
 
+function rwf(n: number): string {
+  return `RWF ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+}
+
+function dueSummary(e: ExpiringEnrollment): string {
+  const service = e.service || getServiceLabel(e);
+  const months = e.months_label || "";
+  const money = e.amount_due != null ? rwf(e.amount_due) : "";
+  return [service, months, money].filter(Boolean).join(" · ");
+}
+
 function fillTemplate(tpl: string, e: ExpiringEnrollment): string {
   const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   const expiry = e.unpaid || !e.expiry_date ? "not yet paid" : fmtDate(e.expiry_date);
@@ -85,7 +116,9 @@ function fillTemplate(tpl: string, e: ExpiringEnrollment): string {
   return tpl
     .split("[Student Name]").join(e.student?.name ?? "")
     .split("[Class]").join(getClassName(e))
-    .split("[Service]").join(getServiceLabel(e))
+    .split("[Service]").join(e.service || getServiceLabel(e))
+    .split("[Months Due]").join(e.months_label || "")
+    .split("[Amount Due]").join(e.amount_due != null ? rwf(e.amount_due) : "")
     .split("[Expiry Date]").join(expiry)
     .split("[Today's Date]").join(today);
 }
@@ -100,7 +133,11 @@ export function CommuniqueGenerator() {
   const [filterDays, setFilterDays] = useState<string>("3");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentStep, setCurrentStep] = useState<"select" | "compose">("select");
-  const [template, setTemplate] = useState<string>(() => localStorage.getItem(TEMPLATE_KEY) || DEFAULT_TEMPLATE);
+  const [template, setTemplate] = useState<string>(() => {
+    const saved = localStorage.getItem(TEMPLATE_KEY);
+    if (!saved || saved === PREVIOUS_TEMPLATE) return DEFAULT_TEMPLATE;
+    return saved;
+  });
   const [perPage, setPerPage] = useState<string>("4");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -109,7 +146,9 @@ export function CommuniqueGenerator() {
     setSelected(new Set());
     try {
       const res = await api.get<any>(`/api/v1/accountant/enrollments/expiring?days=${days}`);
-      setEnrollments(Array.isArray(res) ? res : res.data ?? []);
+      const list: ExpiringEnrollment[] = Array.isArray(res) ? res : res.data ?? [];
+      setEnrollments(list);
+      setSelected(new Set(list.map(rowKey)));
     } catch {
       toast.error('Failed to load expiring enrollments');
     } finally {
@@ -165,6 +204,7 @@ export function CommuniqueGenerator() {
     const slipHtml = (e: ExpiringEnrollment) => `
       <div class="slip">
         <div class="head">JERICHO SCHOOL <span class="sub">— Payment Reminder</span></div>
+        <div class="due">${escapeHtml(dueSummary(e))}</div>
         <div class="body">${escapeHtml(fillTemplate(template, e)).replace(/\n/g, "<br/>")}</div>
       </div>`;
 
@@ -180,6 +220,7 @@ export function CommuniqueGenerator() {
         .slip { }
         .head { color:var(--maroon); font-size:26px; font-weight:800; text-align:center; }
         .sub { color:var(--navy-blue); font-size:14px; font-weight:600; }
+        .due { text-align:center; font-size:15px; font-weight:700; margin-top:10px; }
         .body { font-size:16px; line-height:1.8; margin-top:18px; border-top:2px solid var(--gold); padding-top:18px; }
         .cut { display:none; }`
       : `
@@ -188,6 +229,7 @@ export function CommuniqueGenerator() {
         .slip { padding: 10px 4px; }
         .head { color:var(--maroon); font-size:15px; font-weight:800; }
         .sub { color:var(--navy-blue); font-size:11px; font-weight:600; }
+        .due { font-size:12px; font-weight:700; margin-top:4px; }
         .body { font-size:12.5px; line-height:1.45; margin-top:6px; }
         .cut { border-top:1px dashed #B0B0B0; margin:6px 0; }`;
 
@@ -210,7 +252,7 @@ export function CommuniqueGenerator() {
   const handleDownload = () => {
     if (selectedCount === 0) { toast.error("Select at least one student"); return; }
     const text = selectedEnrollments.map(e =>
-      fillTemplate(template, e) + "\n\n" + "—".repeat(40) + "\n\n"
+      dueSummary(e) + "\n\n" + fillTemplate(template, e) + "\n\n" + "—".repeat(40) + "\n\n"
     ).join("");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -227,7 +269,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Write your own message once, then send it to many students — names and details fill in automatically. A pupil is reminded only for the meals they take. Nursery pupils are not charged for lunch. P1 pupils who have not paid breakfast are included.
+          Everyone listed already has an amount due, so they start selected. Each row shows the service, the term months, and the amount. Continue sits above the list. Nursery pupils are not charged for lunch. P1 pupils who have not paid breakfast are included.
         </p>
       </div>
 
@@ -271,6 +313,28 @@ export function CommuniqueGenerator() {
             </div>
           </CardHeader>
           <CardContent>
+            {!loading && enrollments.length > 0 && (
+              <div className="sticky top-0 z-20 -mx-6 px-6 py-3 mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b bg-white"
+                style={{ borderColor: "var(--border)" }}>
+                <div className="flex items-center gap-3">
+                  <Checkbox checked={selected.size === enrollments.length}
+                    onCheckedChange={handleSelectAll}
+                    aria-label="Select every pupil who is due" />
+                  <div>
+                    <p className="font-medium" style={{ color: "var(--dark-gray)" }}>
+                      {selectedCount} of {enrollments.length} selected
+                    </p>
+                    <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
+                      Everyone listed is due. They start selected.
+                    </p>
+                  </div>
+                </div>
+                <Button onClick={() => setCurrentStep("compose")} disabled={selectedCount === 0}
+                  className="h-11 w-full sm:w-auto" style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
+                  <CheckSquare size={16} className="mr-2" /> Continue to Write Message
+                </Button>
+              </div>
+            )}
             {loading ? (
               <div className="flex justify-center py-12">
                 <Loader2 className="animate-spin" size={28} style={{ color: "var(--navy-blue)" }} />
@@ -295,8 +359,7 @@ export function CommuniqueGenerator() {
                         </TableHead>
                         <TableHead className="text-white">Student</TableHead>
                         <TableHead className="text-white">Class</TableHead>
-                        <TableHead className="text-white">Service</TableHead>
-                        <TableHead className="text-white">Expiry Date</TableHead>
+                        <TableHead className="text-white">Due</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -311,28 +374,21 @@ export function CommuniqueGenerator() {
                             <span className="px-2 py-1 rounded text-xs font-semibold text-white"
                               style={{ backgroundColor: "var(--navy-blue)" }}>{getClassName(e)}</span>
                           </TableCell>
-                          <TableCell style={{ color: "var(--dark-gray)" }}>{getServiceLabel(e)}</TableCell>
-                          <TableCell className="font-medium"
-                            style={{ color: e.unpaid || !e.expiry_date || isExpiredToday(e.expiry_date) ? "var(--danger-red)" : "var(--warning-amber)" }}>
-                            {e.unpaid || !e.expiry_date ? "Not paid" : fmtDate(e.expiry_date)}
+                          <TableCell>
+                            <div className="font-medium" style={{ color: "var(--dark-gray)" }}>{e.service || getServiceLabel(e)}</div>
+                            <div className="text-sm" style={{ color: "var(--dark-gray)" }}>{e.months_label || "—"}</div>
+                            {e.amount_due != null && (
+                              <div className="text-sm font-semibold" style={{ color: "var(--maroon)" }}>{rwf(e.amount_due)}</div>
+                            )}
+                            <div className="text-xs mt-0.5"
+                              style={{ color: e.unpaid || !e.expiry_date || isExpiredToday(e.expiry_date) ? "var(--danger-red)" : "var(--warning-amber)" }}>
+                              {e.unpaid || !e.expiry_date ? "Not paid" : `Expires ${fmtDate(e.expiry_date)}`}
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
-                </div>
-
-                <div className="mt-6 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CheckSquare size={20} style={{ color: "var(--maroon)" }} />
-                    <span className="font-medium" style={{ color: "var(--dark-gray)" }}>
-                      {selectedCount} student{selectedCount !== 1 ? 's' : ''} selected
-                    </span>
-                  </div>
-                  <Button onClick={() => setCurrentStep("compose")} disabled={selectedCount === 0}
-                    className="h-11" style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
-                    Continue to Write Message
-                  </Button>
                 </div>
               </>
             )}
@@ -404,6 +460,9 @@ export function CommuniqueGenerator() {
                   <div className="text-sm" style={{ color: "var(--navy-blue)" }}>Payment Reminder</div>
                 </div>
                 <div className="h-0.5 my-4" style={{ backgroundColor: "var(--gold)" }} />
+                {previewStudent && (
+                  <p className="text-sm font-semibold mb-3" style={{ color: "var(--dark-gray)" }}>{dueSummary(previewStudent)}</p>
+                )}
                 <p className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: "var(--dark-gray)" }}>
                   {previewStudent ? fillTemplate(template, previewStudent) : "Select students to preview."}
                 </p>
