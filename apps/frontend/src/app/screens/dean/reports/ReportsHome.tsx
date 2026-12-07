@@ -62,7 +62,7 @@ export function ReportsHome() {
 
   return (
     <div className="space-y-8">
-      <PageHeader title="Report Generation"
+      <PageHeader title="Transcripts"
         subtitle="Nursery, then mid-term or end of term for the same classes, and the annual progressive report. Teachers record the marks." />
 
       {error ? <ErrorState message={error} onRetry={load} /> : !mid || !nursery || !endTerm || !annual ? <Loading /> : !mid.academic_year ? (

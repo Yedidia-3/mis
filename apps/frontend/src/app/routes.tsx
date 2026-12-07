@@ -234,13 +234,19 @@ export const router = createBrowserRouter([
         Component: ClassReports,
       },
       {
-        path: "dean/transcripts",
+        path: "dean/analytics",
         Component: ReportSummaries,
+      },
+      {
+        path: "dean/transcripts",
+        Component: function LegacyDeanTranscripts() {
+          return <Navigate to="/dean/analytics" replace />;
+        },
       },
       {
         path: "dean/report-summaries",
         Component: function LegacyDeanSummaries() {
-          return <Navigate to="/dean/transcripts" replace />;
+          return <Navigate to="/dean/analytics" replace />;
         },
       },
       {
@@ -254,13 +260,19 @@ export const router = createBrowserRouter([
         Component: MarksSheet,
       },
       {
-        path: "teacher/transcripts",
+        path: "teacher/analytics",
         Component: TeacherReportSummaries,
+      },
+      {
+        path: "teacher/transcripts",
+        Component: function LegacyTeacherTranscripts() {
+          return <Navigate to="/teacher/analytics" replace />;
+        },
       },
       {
         path: "teacher/report-summaries",
         Component: function LegacyTeacherSummaries() {
-          return <Navigate to="/teacher/transcripts" replace />;
+          return <Navigate to="/teacher/analytics" replace />;
         },
       },
 

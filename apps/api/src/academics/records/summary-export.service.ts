@@ -23,7 +23,7 @@ export class SummaryExportService {
     const bandLabels = (data.bands ?? []).map((b: any) => b.label);
     const bandKeys = (data.bands ?? []).map((b: any) => b.key);
     const content: Content[] = [
-      { text: 'Jericho School — Transcripts', style: 'title' },
+      { text: 'Jericho School — Analytics', style: 'title' },
       {
         text: [
           data.academic_year?.name ?? '',
@@ -187,7 +187,7 @@ export class SummaryExportService {
 
   async minePdf(data: any): Promise<Buffer> {
     const content: Content[] = [
-      { text: 'Jericho School — My Transcripts', style: 'title' },
+      { text: 'Jericho School — My Analytics', style: 'title' },
       {
         text: [
           data.academic_year?.name ?? '',

@@ -153,7 +153,7 @@ export function ClassReports() {
 
   const onPrintDone = useCallback(() => setPrinting(null), []);
 
-  if (error) return <div className="space-y-6"><PageHeader title="Reports" back={back} /><ErrorState message={error} onRetry={validLink ? load : undefined} /></div>;
+  if (error) return <div className="space-y-6"><PageHeader title="Transcripts" back={back} /><ErrorState message={error} onRetry={validLink ? load : undefined} /></div>;
   if (!data) return <Loading label="Building reports…" />;
 
   const h = data.header;

@@ -71,7 +71,7 @@ export function TeacherReportSummaries() {
     try {
       setData(await api.get<Data>("/api/v1/academics/summaries/mine"));
     } catch (e: any) {
-      setError(e?.message ?? "Could not load your transcripts");
+      setError(e?.message ?? "Could not load your analytics");
     }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -94,7 +94,7 @@ export function TeacherReportSummaries() {
     try {
       await downloadSummary(
         `/academics/summaries/mine/export?format=${format}`,
-        `Jericho-my-transcripts.${format}`,
+        `Jericho-my-analytics.${format}`,
       );
       toast.success(format === "pdf" ? "PDF download started" : "Excel download started");
     } catch (e: any) {
@@ -104,7 +104,7 @@ export function TeacherReportSummaries() {
     }
   };
 
-  if (error) return <div className="space-y-6"><PageHeader title="Transcripts" /><ErrorState message={error} onRetry={load} /></div>;
+  if (error) return <div className="space-y-6"><PageHeader title="Analytics" /><ErrorState message={error} onRetry={load} /></div>;
   if (!data) return <Loading />;
 
   const classTeacher = focusClass === "all"
@@ -115,10 +115,10 @@ export function TeacherReportSummaries() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Transcripts"
+        title="Analytics"
         subtitle={data.term
-          ? `Mid-term transcripts for the lessons you record · ${data.term.name}`
-          : "Mid-term transcripts for the lessons you record"}
+          ? `Mid-term analytics for the lessons you record · ${data.term.name}`
+          : "Mid-term analytics for the lessons you record"}
         actions={
           canDownload ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -136,8 +136,8 @@ export function TeacherReportSummaries() {
       />
 
       {!data.lessons.length && !data.class_teacher_classes.length ? (
-        <EmptyState icon={<BookOpen size={44} />} title="No mid-term marks for a transcript yet">
-          Transcripts appear after you record and save marks for your assigned lessons.
+        <EmptyState icon={<BookOpen size={44} />} title="No mid-term marks for analytics yet">
+          Analytics appear after you record and save marks for your assigned lessons.
         </EmptyState>
       ) : (
         <>
@@ -181,7 +181,7 @@ export function TeacherReportSummaries() {
                     Class teacher view
                   </h2>
                   <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-                    Read-only transcript of every course in your class.
+                    Read-only view of every course in your class.
                   </p>
                 </div>
                 <Select value={focusClass} onValueChange={setFocusClass}>
@@ -304,7 +304,7 @@ export function TeacherReportSummaries() {
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
-          Ask about your transcript
+          Ask about these results
         </h2>
         <div className="flex flex-col sm:flex-row gap-2">
           <Input value={question} onChange={(e) => setQuestion(e.target.value)}

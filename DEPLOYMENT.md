@@ -28,7 +28,7 @@ secret except `JWT_SECRET` and the database credentials.
 | `JWT_EXPIRES_IN` | `2h` | |
 | `FRONTEND_URL` | `https://mis.jerichoschool.ac.rw` | Comma-separate to allow several origins |
 | `RUN_MIGRATIONS` | `true` | Applies pending migrations on boot |
-| `NVIDIA_API_KEY` | *(optional)* | Powers “Ask” on Transcripts via NVIDIA Integrate; without it the API answers from the same mid-term numbers |
+| `NVIDIA_API_KEY` | *(optional)* | Powers “Ask” on Analytics via NVIDIA Integrate; without it the API answers from the same mid-term numbers |
 | `NVIDIA_API_BASE` | `https://integrate.api.nvidia.com/v1` | Optional override |
 | `NVIDIA_MODEL` | `nvidia/nemotron-3.5-bolt-e4b` | Optional chat model when `NVIDIA_API_KEY` is set |
 
