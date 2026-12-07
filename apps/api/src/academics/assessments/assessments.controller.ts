@@ -14,7 +14,7 @@ import {
   TermsOverviewQueryDto,
 } from './dto/config.dto';
 import {
-  CreateAssessmentDto, SaveRecordingDto, SaveScoresDto, SubmitMidtermDto, UpdateAssessmentDto,
+  CreateAssessmentDto, SaveRecordingDto, SaveScoresDto, SubmitEndTermDto, SubmitMidtermDto, UpdateAssessmentDto,
 } from './dto/assessment.dto';
 import { RecordingService } from '../records/recording.service';
 
@@ -206,6 +206,18 @@ export class AssessmentsController {
   @Roles('teacher')
   reopenMidterm(@Body() dto: SubmitMidtermDto, @CurrentUser() user: User) {
     return this.recording.reopenMidterm(user, dto.class_id, dto.term_id, dto.subject_id);
+  }
+
+  @Post('recording-sheet/submit-end-term')
+  @Roles('teacher')
+  submitEndTerm(@Body() dto: SubmitEndTermDto, @CurrentUser() user: User) {
+    return this.recording.submitEndTerm(user, dto.class_id, dto.term_id, dto.subject_code);
+  }
+
+  @Post('recording-sheet/reopen-end-term')
+  @Roles('teacher')
+  reopenEndTerm(@Body() dto: SubmitEndTermDto, @CurrentUser() user: User) {
+    return this.recording.reopenEndTerm(user, dto.class_id, dto.term_id, dto.subject_code);
   }
 
   // ─── Supervisors' oversight list ─────────────────────────────────────────────

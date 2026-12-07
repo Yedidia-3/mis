@@ -12,7 +12,8 @@ import { SECTION_FROM_PATH } from "./AcademicRecords";
 interface Submitted {
   id: number; title: string; date: string; max_score: number | null; submitted_at: string; class_label: string;
   subject_name: string; category: string | null; term_name: string; term_id: number;
-  kind?: "assessment" | "mid_term";
+  kind?: "assessment" | "mid_term" | "end_of_term";
+  class_id?: number;
   marked: number; absent: number; average: number | null; average_percentage: number | null;
 }
 interface Data { teacher: { id: number; name: string; email: string; avatar: string | null }; assessments: Submitted[] }
@@ -56,7 +57,7 @@ export function TeacherAssessments() {
 
       {error ? <ErrorState message={error} onRetry={load} /> : !data ? <Loading /> : data.assessments.length === 0 ? (
         <EmptyState icon={<ClipboardList size={44} />} title="Nothing submitted yet">
-          Mid-term lessons appear here once the teacher submits them. Drafts stay with the teacher.
+          Mid-term and end-of-term subjects appear here once the teacher submits them. Drafts stay with the teacher.
         </EmptyState>
       ) : (
         <>
@@ -100,13 +101,14 @@ export function TeacherAssessments() {
                   {shown.map((a) => (
                     <tr key={`${a.kind ?? "assessment"}-${a.id}`} className="border-t cursor-pointer hover:bg-black/[0.02]" style={{ borderColor: "var(--border)" }}
                       onClick={() => {
-                        if (a.kind === "mid_term") navigate(`/dean/reports?term=${a.term_id}`);
+                        if (a.kind === "end_of_term" && a.class_id) navigate(`/dean/reports/classes/${a.class_id}?kind=end_of_term&term=${a.term_id}`);
+                        else if (a.kind === "mid_term") navigate(`/dean/reports?term=${a.term_id}`);
                         else navigate(`/dean/academic-records/assessments/${a.id}`);
                       }}>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          {a.kind === "mid_term"
-                            ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: "color-mix(in srgb, var(--maroon) 12%, white)", color: "var(--maroon)" }}>Mid-term</span>
+                          {a.kind === "mid_term" || a.kind === "end_of_term"
+                            ? <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: "color-mix(in srgb, var(--maroon) 12%, white)", color: "var(--maroon)" }}>{a.kind === "end_of_term" ? "End of term" : "Mid-term"}</span>
                             : <CategoryBadge category={a.category} />}
                         </div>
                         <div className="font-medium mt-1" style={{ color: "var(--dark-gray)" }}>{a.title}</div>

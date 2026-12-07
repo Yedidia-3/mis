@@ -48,7 +48,6 @@ import { TeacherAssessments } from "./screens/dean/records/TeacherAssessments";
 import { ClassReports } from "./screens/dean/reports/ClassReports";
 import { ReportSummaries } from "./screens/dean/reports/ReportSummaries";
 import { ReportsHome } from "./screens/dean/reports/ReportsHome";
-import { RecordEndTerm } from "./screens/teacher/RecordEndTerm";
 import { TermControl } from "./screens/dean/terms/TermControl";
 import { TeacherAssignments } from "./screens/dean/teaching/TeacherAssignments";
 import { TeacherDetail } from "./screens/dean/teaching/TeacherDetail";
@@ -225,10 +224,6 @@ export const router = createBrowserRouter([
       {
         path: "dean/academic-records/:section/teachers/:teacherId",
         Component: TeacherAssessments,
-      },
-      {
-        path: "dean/end-of-term",
-        Component: RecordEndTerm,
       },
       {
         path: "dean/reports",

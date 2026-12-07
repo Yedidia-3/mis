@@ -209,6 +209,22 @@ export class RecordingDecisionDto {
   decision?: 'promu' | 'redoublement' | 'renvoye' | null;
 }
 
+export class SubmitEndTermDto {
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  class_id: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  term_id: number;
+
+  @IsString()
+  @Length(1, 16)
+  subject_code: string;
+}
+
 export class SubmitMidtermDto {
   @IsInt()
   @Min(1)

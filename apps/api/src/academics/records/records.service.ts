@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { primaryYear } from './bulletin';
 import { bandOf, SCHOOL_BANDS, SchoolBand } from './school-band';
+import { termReport } from './term-bulletin';
 
 export interface TeacherRow {
   id: number;
@@ -68,6 +70,17 @@ export class RecordsService {
       [teacherIds],
     );
     await this.db.query(`
+      CREATE TABLE IF NOT EXISTS term_report_submissions (
+        id SERIAL PRIMARY KEY,
+        class_id integer NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        term_id integer NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+        subject_code character varying(16) NOT NULL,
+        submitted_by integer REFERENCES users(id) ON DELETE SET NULL,
+        submitted_at TIMESTAMP NOT NULL DEFAULT now(),
+        CONSTRAINT uq_term_report_submissions UNIQUE (class_id, term_id, subject_code)
+      )
+    `);
+    await this.db.query(`
       CREATE TABLE IF NOT EXISTS midterm_submissions (
         id SERIAL PRIMARY KEY,
         class_id integer NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
@@ -90,6 +103,11 @@ export class RecordsService {
          FROM midterm_submissions ms
          WHERE ms.class_id = ANY($1) AND ms.submitted_by = ANY($2)
          GROUP BY ms.submitted_by
+         UNION ALL
+         SELECT ts.submitted_by AS teacher_id, COUNT(*)::int AS submitted_count, MAX(ts.submitted_at) AS last_submitted_at
+         FROM term_report_submissions ts
+         WHERE ts.class_id = ANY($1) AND ts.submitted_by = ANY($2)
+         GROUP BY ts.submitted_by
        ) combined
        GROUP BY teacher_id`,
       [classIds, teacherIds],
@@ -162,6 +180,17 @@ export class RecordsService {
     if (!classIds.length) return { teacher: users[0], assessments: [] };
 
     await this.db.query(`
+      CREATE TABLE IF NOT EXISTS term_report_submissions (
+        id SERIAL PRIMARY KEY,
+        class_id integer NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        term_id integer NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+        subject_code character varying(16) NOT NULL,
+        submitted_by integer REFERENCES users(id) ON DELETE SET NULL,
+        submitted_at TIMESTAMP NOT NULL DEFAULT now(),
+        CONSTRAINT uq_term_report_submissions UNIQUE (class_id, term_id, subject_code)
+      )
+    `);
+    await this.db.query(`
       CREATE TABLE IF NOT EXISTS midterm_submissions (
         id SERIAL PRIMARY KEY,
         class_id integer NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
@@ -208,6 +237,23 @@ export class RecordsService {
          JOIN subjects s  ON s.id = ms.subject_id
          JOIN terms t     ON t.id = ms.term_id
          WHERE ms.submitted_by = $1 AND ms.class_id = ANY($2)
+         UNION ALL
+         SELECT ts.id, 'End of term'::text AS title, ts.submitted_at::date::text AS date,
+                NULL::numeric AS max_score, ts.submitted_at, ts.class_id,
+                c.name AS class_name, pl.name AS p_level_name,
+                ts.subject_code AS subject_name, 'end_of_term'::text AS category, t.name AS term_name, t.id AS term_id,
+                'end_of_term'::text AS kind,
+                (SELECT COUNT(*)::int FROM term_report_marks m
+                   WHERE m.class_id = ts.class_id AND m.term_id = ts.term_id AND m.subject_code = ts.subject_code
+                     AND m.test IS NOT NULL AND m.exam IS NOT NULL) AS marked,
+                0::int AS absent,
+                (SELECT AVG(COALESCE(m.test, 0) + COALESCE(m.exam, 0))::numeric FROM term_report_marks m
+                   WHERE m.class_id = ts.class_id AND m.term_id = ts.term_id AND m.subject_code = ts.subject_code) AS average
+         FROM term_report_submissions ts
+         JOIN classes c   ON c.id = ts.class_id
+         JOIN p_levels pl ON pl.id = c.p_level_id
+         JOIN terms t     ON t.id = ts.term_id
+         WHERE ts.submitted_by = $1 AND ts.class_id = ANY($2)
        ) submitted
        ORDER BY submitted_at DESC NULLS LAST, id DESC`,
       [teacherId, classIds],
@@ -215,10 +261,20 @@ export class RecordsService {
     return {
       teacher: users[0],
       assessments: rows.map((r) => {
-        const max = r.max_score === null ? null : Number(r.max_score);
+        let max = r.max_score === null ? null : Number(r.max_score);
+        let subjectName = r.subject_name;
+        if (r.kind === 'end_of_term') {
+          const year = primaryYear(r.p_level_name);
+          const subject = year ? termReport(year).subjects.find((s) => s.code === r.subject_name) : undefined;
+          if (subject) {
+            subjectName = subject.name;
+            max = subject.test + subject.exam;
+          }
+        }
         const average = r.average === null ? null : Number(r.average);
         return {
           ...r,
+          subject_name: subjectName,
           max_score: max,
           class_label: `${r.p_level_name}${r.class_name}`,
           average: average === null ? null : Math.round(average * 10) / 10,

@@ -44,4 +44,15 @@ export async function ensureTermReportTables(db: DataSource): Promise<void> {
       CONSTRAINT uq_term_report_verdicts UNIQUE (academic_year_id, student_id)
     )
   `);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS term_report_submissions (
+      id SERIAL PRIMARY KEY,
+      class_id integer NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      term_id integer NOT NULL REFERENCES terms(id) ON DELETE CASCADE,
+      subject_code character varying(16) NOT NULL,
+      submitted_by integer REFERENCES users(id) ON DELETE SET NULL,
+      submitted_at TIMESTAMP NOT NULL DEFAULT now(),
+      CONSTRAINT uq_term_report_submissions UNIQUE (class_id, term_id, subject_code)
+    )
+  `);
 }

@@ -277,8 +277,71 @@ export class RecordingService {
       [classId, subjectId, termId, user.id],
     );
 
-    await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'submitted');
+    await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'submitted', 'mid-term');
     return this.sheet(user, classId, termId);
+  }
+
+  /** Submit one end-of-term subject. Every pupil needs both a test and an exam. */
+  async submitEndTerm(user: User, classId: number, termId: number, subjectCode: string) {
+    const loaded = await this.sheet(user, classId, termId, 'end_of_term');
+    const sheet = loaded.sheet;
+    if (!sheet || sheet.mode !== 'endterm') {
+      throw new BadRequestException('Choose a primary class for the end of term');
+    }
+    if (sheet.term.status !== 'active') {
+      throw new BadRequestException(`${sheet.term.name} is not open for submission`);
+    }
+    const subject = sheet.subjects.find((s: any) => s.code === subjectCode);
+    if (!subject) throw new ForbiddenException('That subject is not yours to submit on this report');
+    if (subject.submitted) {
+      throw new BadRequestException('This subject was already submitted to the dean');
+    }
+    const entered = new Map<number, { test: number | null; exam: number | null }>();
+    for (const row of sheet.marks ?? []) {
+      if (row.subject_code !== subjectCode) continue;
+      entered.set(row.student_id, { test: row.test, exam: row.exam });
+    }
+    const missing = sheet.students.filter((student: { id: number; name: string }) => {
+      const row = entered.get(student.id);
+      return !row || row.test === null || row.exam === null;
+    });
+    if (missing.length) {
+      const names = missing.slice(0, 5).map((s: any) => s.name).join(', ');
+      throw new BadRequestException(
+        `${missing.length} pupil${missing.length === 1 ? ' has' : 's have'} no test or exam yet (${names}${missing.length > 5 ? ', …' : ''}). Enter both before submitting.`,
+      );
+    }
+    await this.db.query(
+      `INSERT INTO term_report_submissions (class_id, term_id, subject_code, submitted_by, submitted_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (class_id, term_id, subject_code)
+       DO UPDATE SET submitted_by = EXCLUDED.submitted_by, submitted_at = now()`,
+      [classId, termId, subjectCode, user.id],
+    );
+    await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'submitted', 'end-of-term');
+    return this.sheet(user, classId, termId, 'end_of_term');
+  }
+
+  async reopenEndTerm(user: User, classId: number, termId: number, subjectCode: string) {
+    const loaded = await this.sheet(user, classId, termId, 'end_of_term');
+    const sheet = loaded.sheet;
+    if (!sheet || sheet.mode !== 'endterm') {
+      throw new BadRequestException('Choose a primary class for the end of term');
+    }
+    if (sheet.term.status !== 'active') {
+      throw new BadRequestException(`${sheet.term.name} is not open`);
+    }
+    const subject = sheet.subjects.find((s: any) => s.code === subjectCode);
+    if (!subject) throw new ForbiddenException('That subject is not yours on this report');
+    const result = await this.db.query(
+      `DELETE FROM term_report_submissions
+       WHERE class_id = $1 AND term_id = $2 AND subject_code = $3
+       RETURNING id`,
+      [classId, termId, subjectCode],
+    );
+    if (!result.length) throw new BadRequestException('Only a submitted subject can be reopened');
+    await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'reopened', 'end-of-term');
+    return this.sheet(user, classId, termId, 'end_of_term');
   }
 
   /**
@@ -359,7 +422,7 @@ export class RecordingService {
       throw new BadRequestException('Only a submitted lesson can be reopened');
     }
 
-    await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'reopened');
+    await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'reopened', 'mid-term');
     return this.sheet(user, classId, termId);
   }
 
@@ -369,12 +432,13 @@ export class RecordingService {
     subjectName: string,
     termName: string,
     action: 'submitted' | 'reopened',
+    paper: 'mid-term' | 'end-of-term' = 'mid-term',
   ) {
     const named = await this.db.query(`SELECT name FROM users WHERE id = $1`, [teacher.id]);
     const teacherName = named[0]?.name ?? teacher.email ?? 'A teacher';
     const message = action === 'submitted'
-      ? `${teacherName} submitted mid-term ${subjectName} for ${classLabel} (${termName}).`
-      : `${teacherName} reopened mid-term ${subjectName} for ${classLabel} (${termName}) to correct the marks.`;
+      ? `${teacherName} submitted ${paper} ${subjectName} for ${classLabel} (${termName}).`
+      : `${teacherName} reopened ${paper} ${subjectName} for ${classLabel} (${termName}) to correct the marks.`;
     try {
       await this.notifications.notifyRoles(
         ['dean'],
@@ -492,6 +556,14 @@ export class RecordingService {
           [yearId, ids],
         )
       : [];
+    const submissions: any[] = codes.length
+      ? await this.db.query(
+          `SELECT subject_code, submitted_at, submitted_by FROM term_report_submissions
+           WHERE class_id = $1 AND term_id = $2 AND subject_code = ANY($3)`,
+          [cls.id, term.id, codes],
+        )
+      : [];
+    const submittedCodes = new Set(submissions.map((row) => row.subject_code));
     const num = (v: any) => (v === null || v === undefined ? null : Number(v));
     return {
       mode: 'endterm' as const,
@@ -502,7 +574,16 @@ export class RecordingService {
       class_teacher: classTeacher,
       level: copy.level,
       students,
-      subjects: subjects.map((s) => ({ code: s.code, name: s.name, test_max: s.test, exam_max: s.exam, core: s.core })),
+      subjects: subjects.map((s) => ({
+        code: s.code, name: s.name, test_max: s.test, exam_max: s.exam, core: s.core,
+        submitted: submittedCodes.has(s.code),
+      })),
+      submissions: submissions.map((row) => ({
+        subject_code: row.subject_code,
+        status: 'submitted' as const,
+        submitted_at: row.submitted_at,
+        submitted_by: row.submitted_by,
+      })),
       marks: marks.map((r) => ({
         student_id: r.student_id,
         subject_code: r.subject_code,
@@ -537,9 +618,17 @@ export class RecordingService {
       sheet.subjects.map((s: { code: string; test_max: number; exam_max: number }) => [s.code, { test: s.test_max, exam: s.exam_max }]),
     );
     const verdicts = new Set(VERDICTS.map((v) => v.value));
+    const submitted = new Set(
+      (sheet.submissions ?? [])
+        .filter((row: any) => row.status === 'submitted')
+        .map((row: any) => row.subject_code),
+    );
     await this.db.transaction(async (manager) => {
       for (const entry of dto.term_marks ?? []) {
         onRoster(entry.student_id);
+        if (submitted.has(entry.subject_code)) {
+          throw new BadRequestException('Those marks were submitted to the dean. Reopen the lesson before changing them.');
+        }
         const max = allowed.get(entry.subject_code);
         if (!max) throw new ForbiddenException('That subject is not yours to record on this report');
         const test = this.boundMark(entry.test, max.test, 'Test');
