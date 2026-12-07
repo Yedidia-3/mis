@@ -180,11 +180,13 @@ export class AssessmentsController {
     @CurrentUser() user: User,
     @Query('class_id') classId?: string,
     @Query('term_id') termId?: string,
+    @Query('paper') paper?: string,
   ) {
     return this.recording.sheet(
       user,
       classId ? +classId : undefined,
       termId ? +termId : undefined,
+      paper,
     );
   }
 

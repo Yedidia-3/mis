@@ -335,7 +335,7 @@ export function ReportSummaries() {
               Subject performance
             </h2>
             <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-              Mid-term subject totals ranked from weakest to strongest. End of term stays with CAMIS.
+              Mid-term subject totals ranked from weakest to strongest.
             </p>
           </div>
           <Select value={subjectGrade} onValueChange={setSubjectGrade}>

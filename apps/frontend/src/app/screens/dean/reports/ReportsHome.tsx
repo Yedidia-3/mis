@@ -20,6 +20,8 @@ export function ReportsHome() {
   const termId = termParam && /^\d{1,10}$/.test(termParam) ? termParam : null;
   const [mid, setMid] = useState<Data | null>(null);
   const [nursery, setNursery] = useState<Data | null>(null);
+  const [endTerm, setEndTerm] = useState<Data | null>(null);
+  const [annual, setAnnual] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -36,9 +38,19 @@ export function ReportsHome() {
         setParams({ term: chosen }, { replace: true });
       }
       const q = new URLSearchParams({ kind: "mid_term" });
-      if (chosen) q.set("term_id", chosen);
-      const midRes = await api.get<Data>(`/api/v1/academics/reports/classes?${q}`);
+      const end = new URLSearchParams({ kind: "end_of_term" });
+      if (chosen) {
+        q.set("term_id", chosen);
+        end.set("term_id", chosen);
+      }
+      const [midRes, endRes, annualRes] = await Promise.all([
+        api.get<Data>(`/api/v1/academics/reports/classes?${q}`),
+        api.get<Data>(`/api/v1/academics/reports/classes?${end}`),
+        api.get<Data>(`/api/v1/academics/reports/classes?kind=end_of_year`),
+      ]);
       setMid(midRes);
+      setEndTerm(endRes);
+      setAnnual(annualRes);
     } catch (e: any) {
       setError(e?.message ?? "Could not load classes");
     }
@@ -50,9 +62,9 @@ export function ReportsHome() {
   return (
     <div className="space-y-8">
       <PageHeader title="Report Generation"
-        subtitle="Nursery bulletins and mid-term bulletins. Teachers record the colours and the marks. The maxima are already set." />
+        subtitle="Nursery, mid-term, end of term, and the annual progressive report. Teachers record the marks. The maxima are the ones on the printed sheets." />
 
-      {error ? <ErrorState message={error} onRetry={load} /> : !mid || !nursery ? <Loading /> : !mid.academic_year ? (
+      {error ? <ErrorState message={error} onRetry={load} /> : !mid || !nursery || !endTerm || !annual ? <Loading /> : !mid.academic_year ? (
         <EmptyState icon={<FileText size={44} />} title="No active academic year" />
       ) : (
         <>
@@ -85,6 +97,24 @@ export function ReportsHome() {
               <ClassGrid sections={mid.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=mid_term&term=${termId}`)} />
             )}
             {termName && <p className="text-xs" style={{ color: "var(--mid-gray)" }}>Mid-term bulletins for {termName}. Each subject is out of the maximum on the school's sheet.</p>}
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>End of term</h2>
+            {!termId ? <Loading /> : (
+              <ClassGrid sections={endTerm.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=end_of_term&term=${termId}`)} />
+            )}
+            <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
+              Report card for {termName ?? "the chosen term"}. Each subject has a test and an exam. Teachers enter both from the class list.
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>Annual report</h2>
+            <ClassGrid sections={annual.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=end_of_year`)} />
+            <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
+              Progressive school report. It gathers the three terms, conduct, and the verdict of the jury.
+            </p>
           </section>
         </>
       )}

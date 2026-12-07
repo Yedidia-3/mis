@@ -15,6 +15,9 @@ import { CardData, fmt, ReportCard, ReportHeader, SubjectLine } from "./ReportCa
 interface PreviewStudent {
   student_id: number; name: string; student_id_number: string | null; subjects: SubjectLine[];
   nursery?: CardData["nursery"];
+  conduct?: number | null; observation?: string | null; verdict?: string | null;
+  term_positions?: (number | null)[] | null; term_percentages?: (number | null)[] | null;
+  conducts?: (number | null)[] | null; observations?: (string | null)[] | null;
   total: number; max_total: number; percentage: number | null; position: number | null; class_size: number;
   flagged_count: number; flags: string[]; generated_at: string | null;
 }
@@ -28,7 +31,11 @@ interface Preview {
 const asCard = (p: Preview, s: PreviewStudent): CardData => ({
   header: p.header,
   student: { id: s.student_id, name: s.name, student_id_number: s.student_id_number },
-  subjects: s.subjects, nursery: s.nursery, total: s.total, max_total: s.max_total, percentage: s.percentage,
+  subjects: s.subjects, nursery: s.nursery,
+  conduct: s.conduct ?? null, observation: s.observation ?? null, verdict: s.verdict ?? null,
+  term_positions: s.term_positions ?? null, term_percentages: s.term_percentages ?? null,
+  conducts: s.conducts ?? null, observations: s.observations ?? null,
+  total: s.total, max_total: s.max_total, percentage: s.percentage,
   position: s.position, class_size: s.class_size, flagged_count: s.flagged_count, flags: s.flags,
 });
 
@@ -36,10 +43,11 @@ export function ClassReports() {
   const { classId = "" } = useParams();
   const [params] = useSearchParams();
   const kindParam = params.get("kind");
-  const kind = kindParam === "nursery" || kindParam === "mid_term" ? kindParam : null;
+  const kind = kindParam === "nursery" || kindParam === "mid_term" || kindParam === "end_of_term" || kindParam === "end_of_year" ? kindParam : null;
   const term = params.get("term");
   const nursery = kind === "nursery";
-  const validLink = /^\d{1,10}$/.test(classId) && !!kind && (nursery || (!!term && /^\d{1,10}$/.test(term)));
+  const needsTerm = kind === "mid_term" || kind === "end_of_term";
+  const validLink = /^\d{1,10}$/.test(classId) && !!kind && (!needsTerm || (!!term && /^\d{1,10}$/.test(term)));
 
   const [data, setData] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,8 +59,8 @@ export function ClassReports() {
   const [printing, setPrinting] = useState<CardData[] | null>(null);
   const [loadingPrint, setLoadingPrint] = useState(false);
 
-  const query = nursery ? "kind=nursery" : `kind=mid_term&term_id=${term}`;
-  const back = nursery ? "/dean/reports" : `/dean/reports${term ? `?term=${term}` : ""}`;
+  const query = needsTerm ? `kind=${kind}&term_id=${term}` : `kind=${kind}`;
+  const back = needsTerm ? `/dean/reports${term ? `?term=${term}` : ""}` : "/dean/reports";
 
   const load = useCallback(async () => {
     setError(null);
@@ -97,7 +105,7 @@ export function ClassReports() {
       const res = await api.post<{ message: string }>("/api/v1/academics/reports/generate", {
         class_id: Number(classId),
         kind,
-        ...(nursery ? {} : { term_id: Number(term) }),
+        ...(needsTerm ? { term_id: Number(term) } : {}),
         ...(whole ? {} : { student_ids: confirmFor }),
         confirm_incomplete: needsAck && acknowledged,
       });
@@ -134,7 +142,8 @@ export function ClassReports() {
   if (!data) return <Loading label="Building reports…" />;
 
   const h = data.header;
-  const kindLabel = nursery ? "Nursery bulletin" : "Mid-term";
+  const kindLabel = kind === "nursery" ? "Nursery bulletin" : kind === "end_of_term" ? "End of term" : kind === "end_of_year" ? "Annual report" : "Mid-term";
+  const percentDigits = kind === "end_of_term" || kind === "end_of_year" ? 1 : 2;
 
   return (
     <div className="space-y-6">
@@ -213,7 +222,7 @@ export function ClassReports() {
                     {s.student_id_number && <div className="text-xs" style={{ color: "var(--mid-gray)" }}>{s.student_id_number}</div>}
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: "var(--dark-gray)" }}>{fmt(s.total)}<span style={{ color: "var(--mid-gray)" }}>/{fmt(s.max_total)}</span></td>
-                  {!nursery && <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: "var(--dark-gray)" }}>{s.percentage === null ? "—" : `${s.percentage.toFixed(2)}%`}</td>}
+                  {!nursery && <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: "var(--dark-gray)" }}>{s.percentage === null ? "—" : `${s.percentage.toFixed(percentDigits)}%`}</td>}
                   {!nursery && <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell" style={{ color: "var(--dark-gray)" }}>{s.position ?? "—"}</td>}
                   <td className="px-3 py-2.5">
                     {!data.can_generate ? <span className="text-xs" style={{ color: "var(--mid-gray)" }}>—</span> : s.flagged_count > 0 ? (
@@ -295,7 +304,7 @@ export function ClassReports() {
               </div>
               <label className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: "var(--dark-gray)" }}>
                 <Checkbox checked={acknowledged} onCheckedChange={(v) => setAcknowledged(v === true)} className="mt-0.5" />
-                I have reviewed the blanks and want to generate anyway. A blank mid-term mark prints as zero. A blank nursery colour stays empty.
+                I have reviewed the blanks and want to generate anyway. A blank mark prints as zero. A blank nursery colour stays empty.
               </label>
             </div>
           ) : (

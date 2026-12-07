@@ -1,16 +1,24 @@
+import { Fragment } from "react";
 import "../../../../styles/report-card.css";
+import logoImg from "../../../../assets/images/official-logo.png";
 
 export interface Cell { value: number | null; max: number | null; flags: { code: string; message: string }[] }
 export interface SubjectLine {
-  subject_id: number; name: string; code: string; max: number | null;
+  subject_id: number; name: string; code: string; max?: number | null;
   points?: Cell;
+  core?: boolean;
+  test_max?: number; exam_max?: number;
+  test?: Cell; exam?: Cell;
+  total?: number; total_max?: number; rank?: number | null;
+  terms?: ({ test: number | null; exam: number | null; total: number } | null)[];
+  annual_total?: number; annual_max?: number; percentage?: number | null;
 }
 export interface NurseryTerm {
   sequence: number; name: string; observation: string;
   ratings: Record<string, string | null>;
 }
 export interface ReportHeader {
-  layout?: "french" | "english" | "nursery";
+  layout?: "french" | "english" | "nursery" | "term_card" | "annual";
   kind: string; kind_label: string;
   country?: string; ministry?: string; city?: string; district?: string; sector?: string;
   school?: string; phone?: string; email?: string;
@@ -21,6 +29,9 @@ export interface ReportHeader {
   name_label?: string; course_label?: string; period_label?: string;
   max_label?: string; points_label?: string; total_label?: string; percentage_label?: string;
   place_label?: string; parent_sign?: string; teacher_sign?: string; done_at?: string; date_label?: string;
+  option?: string; term_label?: string; conduct_max?: number;
+  head_teacher?: string;
+  verdicts?: { value: string; label: string }[];
   term: { id: number; name: string; sequence?: number; status: string } | null;
   terms: { id: number; name: string; sequence: number; status: string }[];
   areas?: { code: string; title: string; subjects: { code: string; name: string }[] }[];
@@ -32,6 +43,13 @@ export interface CardData {
   student: { id: number; name: string; student_id_number: string | null };
   subjects: SubjectLine[];
   nursery?: { terms: NurseryTerm[]; decision: string | null } | null;
+  conduct?: number | null;
+  observation?: string | null;
+  verdict?: string | null;
+  term_positions?: (number | null)[] | null;
+  term_percentages?: (number | null)[] | null;
+  conducts?: (number | null)[] | null;
+  observations?: (string | null)[] | null;
   total: number; max_total: number; percentage: number | null; position: number | null; class_size: number;
   flagged_count: number; flags: string[];
 }
@@ -55,9 +73,219 @@ const dmy = (iso?: string | null) => {
   return d && m && y ? `${d}/${m}/${y}` : iso;
 };
 
+const pct1 = (n: number | null | undefined) => (n === null || n === undefined ? "" : `${n.toFixed(1)}%`);
+
 export function ReportCard({ card, highlightFlags = false }: { card: CardData; highlightFlags?: boolean }) {
   if (card.header.layout === "nursery" || card.header.kind === "nursery") return <NurseryCard card={card} />;
+  if (card.header.layout === "term_card" || card.header.kind === "end_of_term") return <TermReportCard card={card} highlightFlags={highlightFlags} />;
+  if (card.header.layout === "annual" || card.header.kind === "end_of_year") return <AnnualReportCard card={card} />;
   return <MidtermCard card={card} highlightFlags={highlightFlags} />;
+}
+
+function SchoolHead({ card, right }: { card: CardData; right: string }) {
+  const h = card.header;
+  return (
+    <header className="et-head">
+      <div>
+        <div>REPUBLIC OF RWANDA</div>
+        <div>{h.school}</div>
+        <div>{h.district}</div>
+        <div>{h.phone}</div>
+      </div>
+      <img src={logoImg} alt="" className="et-logo" />
+      <div className="et-right">
+        <div>MINISTRY OF EDUCATION</div>
+        <div>School Year: {h.academic_year}</div>
+        <div>{right}</div>
+      </div>
+    </header>
+  );
+}
+
+function TermReportCard({ card, highlightFlags }: { card: CardData; highlightFlags: boolean }) {
+  const h = card.header;
+  const mark = (c: Cell | undefined) => {
+    const flagged = highlightFlags && !!c && c.flags.length > 0;
+    return <td className={flagged ? "rc-flag" : undefined} title={flagged ? c!.flags.map((f) => f.message).join("\n") : undefined}>{fmt(c?.value)}</td>;
+  };
+  return (
+    <article className="report-card term-card">
+      <SchoolHead card={card} right={h.term_label ?? h.term?.name ?? ""} />
+      <h2 className="et-title">REPORT CARD</h2>
+      <div className="et-meta">
+        <div>Student Name: <b>{card.student.name}</b></div>
+        <div>Class: <b>{h.class.label}</b></div>
+        <div>ID No.: <b>{card.student.student_id_number || ""}</b></div>
+        <div>N. Students: <b>{card.class_size}</b></div>
+        <div>Conduct: <b>{card.conduct === null || card.conduct === undefined ? "" : fmt(card.conduct)}</b> out of {h.conduct_max ?? 40}</div>
+      </div>
+      <table className="et-table">
+        <thead>
+          <tr>
+            <th rowSpan={2}>SUBJECTS</th>
+            <th colSpan={3}>MAX POINT</th>
+            <th colSpan={3}>O.P</th>
+            <th rowSpan={2}>RANK</th>
+          </tr>
+          <tr>
+            <th>TEST</th><th>EX</th><th>TOT</th>
+            <th>TEST</th><th>EX</th><th>TOT</th>
+          </tr>
+        </thead>
+        <tbody>
+          {card.subjects.map((s) => (
+            <tr key={s.code}>
+              <td className="et-name">{s.name}</td>
+              <td>{fmt(s.test_max)}</td>
+              <td>{fmt(s.exam_max)}</td>
+              <td>{fmt((s.test_max ?? 0) + (s.exam_max ?? 0))}</td>
+              {mark(s.test)}
+              {mark(s.exam)}
+              <td>{fmt(s.total)}</td>
+              <td>{s.rank ?? ""}</td>
+            </tr>
+          ))}
+          <tr className="et-foot">
+            <td>Total</td>
+            <td colSpan={2} />
+            <td>{fmt(card.max_total)}</td>
+            <td colSpan={2} />
+            <td>{fmt(card.total)}</td>
+            <td />
+          </tr>
+          <tr className="et-foot">
+            <td>Average</td>
+            <td colSpan={3}>{pct1(card.percentage)}</td>
+            <td>Rank</td>
+            <td colSpan={3}>{card.position ?? ""} out of {card.class_size}</td>
+          </tr>
+        </tbody>
+      </table>
+      <table className="et-sign">
+        <tbody>
+          <tr>
+            <td rowSpan={2}><b>Observations</b><div>{card.observation || ""}</div></td>
+            <td>Teacher Signature</td>
+          </tr>
+          <tr><td>Parent Signature</td></tr>
+        </tbody>
+      </table>
+    </article>
+  );
+}
+
+function AnnualReportCard({ card }: { card: CardData }) {
+  const h = card.header;
+  const coreRows = card.subjects.filter((s) => s.core !== false);
+  const otherRows = card.subjects.filter((s) => s.core === false);
+  const cell = (n: number | null | undefined) => (n === null || n === undefined ? "—" : fmt(n));
+  const block = (title: string, rows: SubjectLine[]) => (
+    <>
+      <tr className="et-group"><td colSpan={16}>{title}</td></tr>
+      {rows.map((s) => (
+        <tr key={s.code}>
+          <td className="et-name">{s.name}</td>
+          <td>{fmt(s.test_max)}</td>
+          <td>{fmt(s.exam_max)}</td>
+          {[0, 1, 2].map((i) => {
+            const term = s.terms?.[i];
+            return (
+              <Fragment key={i}>
+                <td>{cell(term?.test)}</td>
+                <td>{cell(term?.exam)}</td>
+                <td>{cell(term?.total)}</td>
+              </Fragment>
+            );
+          })}
+          <td>{cell(s.annual_total)}</td>
+          <td>{cell(s.annual_max)}</td>
+          <td>{pct1(s.percentage)}</td>
+          <td>—</td>
+        </tr>
+      ))}
+    </>
+  );
+  const positions = card.term_positions ?? [null, null, null];
+  const percents = card.term_percentages ?? [null, null, null];
+  const conducts = card.conducts ?? [null, null, null];
+  const notes = card.observations ?? ["", "", ""];
+  return (
+    <article className="report-card annual-card">
+      <SchoolHead card={card} right="" />
+      <h2 className="et-title">PROGRESSIVE SCHOOL REPORT</h2>
+      <div className="et-meta">
+        <div>Student's name: <b>{card.student.name}</b></div>
+        <div>School Year: <b>{h.academic_year}</b></div>
+        <div>Student's number: <b>{card.student.student_id_number || ""}</b></div>
+        <div>Class: <b>{h.class.label}</b></div>
+        <div>Option: <b>{h.option}</b></div>
+      </div>
+      <table className="et-table et-annual">
+        <thead>
+          <tr>
+            <th rowSpan={2}>Subjects</th>
+            <th colSpan={2}>MAX</th>
+            <th colSpan={3}>1st TERM</th>
+            <th colSpan={3}>2nd TERM</th>
+            <th colSpan={3}>3rd TERM</th>
+            <th colSpan={3}>ANNUAL</th>
+            <th rowSpan={2}>2nd</th>
+          </tr>
+          <tr>
+            <th>TEST</th><th>EX</th>
+            <th>T</th><th>E</th><th>TOT</th>
+            <th>T</th><th>E</th><th>TOT</th>
+            <th>T</th><th>E</th><th>TOT</th>
+            <th>TOT</th><th>MAX</th><th>%</th>
+          </tr>
+        </thead>
+        <tbody>
+          {block("Core Subjects", coreRows)}
+          {otherRows.length > 0 && block("Non-Examinable Subjects", otherRows)}
+          <tr className="et-foot">
+            <td>TOTAL</td>
+            <td colSpan={2}>{fmt(card.subjects.reduce((n, s) => n + (s.test_max ?? 0) + (s.exam_max ?? 0), 0))}</td>
+            {[0, 1, 2].map((i) => (
+              <td key={i} colSpan={3}>{percents[i] === null || percents[i] === undefined ? "" : pct1(percents[i])}</td>
+            ))}
+            <td>{fmt(card.total)}</td>
+            <td>{fmt(card.max_total)}</td>
+            <td>{pct1(card.percentage)}</td>
+            <td />
+          </tr>
+          <tr className="et-foot">
+            <td>Position</td>
+            <td colSpan={2} />
+            {[0, 1, 2].map((i) => (
+              <td key={i} colSpan={3}>{positions[i] ? `${positions[i]} / ${card.class_size}` : ""}</td>
+            ))}
+            <td colSpan={4}>{card.position ? `${card.position} / ${card.class_size}` : ""}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="et-annual-foot">
+        <div>
+          <b>VERDICT OF THE JURY</b>
+          <ul>
+            {(h.verdicts ?? []).map((v) => (
+              <li key={v.value} className={card.verdict === v.value ? "et-chosen" : undefined}>{v.label}</li>
+            ))}
+          </ul>
+          <b>OBSERVATIONS</b>
+          {["1st Term", "2nd Term", "3rd Term"].map((label, i) => (
+            <div key={label}>{label}: {notes[i] || ""}</div>
+          ))}
+        </div>
+        <div>
+          <b>CONDUCT</b>
+          {["1st Term", "2nd Term", "3rd Term"].map((label, i) => (
+            <div key={label}>{label}: {conducts[i] === null || conducts[i] === undefined ? "" : `${fmt(conducts[i])} out of ${h.conduct_max ?? 40}`}</div>
+          ))}
+          <div className="et-head-sign">Headmaster/Headmistress<br />{h.head_teacher}</div>
+        </div>
+      </div>
+    </article>
+  );
 }
 
 function MidtermCard({ card, highlightFlags }: { card: CardData; highlightFlags: boolean }) {

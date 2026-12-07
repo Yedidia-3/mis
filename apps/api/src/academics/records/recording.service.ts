@@ -9,6 +9,8 @@ import {
 } from './bulletin';
 import { ensureBulletinSubjects } from './bulletin-setup';
 import { bandOf } from './school-band';
+import { CONDUCT_MAX, termReport, TermOwner, VERDICTS } from './term-bulletin';
+import { ensureTermReportTables } from './term-tables';
 
 const SUPERVISORS = ['dean', 'principal', 'super_admin'];
 
@@ -17,9 +19,29 @@ export interface RecordingRatingInput { student_id: number; subject_code: string
 export interface RecordingTextInput { student_id: number; observation?: string | null }
 export interface RecordingDecisionInput { student_id: number; decision?: NurseryDecision | null }
 
+export interface RecordingTermMarkInput {
+  student_id: number;
+  subject_code: string;
+  test?: number | null;
+  exam?: number | null;
+}
+export interface RecordingConductInput {
+  student_id: number;
+  conduct?: number | null;
+  observation?: string | null;
+}
+export interface RecordingVerdictInput {
+  student_id: number;
+  verdict?: string | null;
+}
+
 export interface SaveRecordingInput {
   class_id: number;
   term_id: number;
+  paper?: 'midterm' | 'end_of_term';
+  term_marks?: RecordingTermMarkInput[];
+  conducts?: RecordingConductInput[];
+  verdicts?: RecordingVerdictInput[];
   scores?: RecordingScoreInput[];
   ratings?: RecordingRatingInput[];
   observations?: RecordingTextInput[];
@@ -35,7 +57,7 @@ export class RecordingService {
     private notifications: NotificationsService,
   ) {}
 
-  async sheet(user: User, classId?: number, termId?: number) {
+  async sheet(user: User, classId?: number, termId?: number, paper?: string) {
     await this.ensureSubmissionTable();
     const year = await this.activeYear();
     if (!year) return { academic_year: null, current_term_id: null, classes: [], terms: [], sheet: null };
@@ -57,9 +79,16 @@ export class RecordingService {
         throw new BadRequestException('That term belongs to a different academic year');
       }
       if (chosenTerm) {
-        sheet = cls.mode === 'nursery'
-          ? await this.nurserySheet(cls, chosenTerm, year.id)
-          : await this.midtermSheet(user, cls, chosenTerm);
+        if (paper === 'end_of_term') {
+          if (cls.mode === 'nursery') {
+            throw new BadRequestException('Nursery classes use the nursery bulletin, not the end-of-term report');
+          }
+          sheet = await this.endTermSheet(user, cls, chosenTerm, year.id);
+        } else {
+          sheet = cls.mode === 'nursery'
+            ? await this.nurserySheet(cls, chosenTerm, year.id)
+            : await this.midtermSheet(user, cls, chosenTerm);
+        }
       }
     }
 
@@ -73,6 +102,15 @@ export class RecordingService {
   }
 
   async save(user: User, dto: SaveRecordingInput) {
+    if (dto.paper === 'end_of_term') {
+      const loaded = await this.sheet(user, dto.class_id, dto.term_id, 'end_of_term');
+      const sheet = loaded.sheet;
+      if (!sheet || sheet.mode !== 'endterm') {
+        throw new BadRequestException('Choose the end-of-term sheet for this class');
+      }
+      await this.saveEndTerm(user, dto, sheet, loaded.academic_year?.id);
+      return this.sheet(user, dto.class_id, dto.term_id, 'end_of_term');
+    }
     const loaded = await this.sheet(user, dto.class_id, dto.term_id);
     const sheet = loaded.sheet;
     if (!sheet) throw new BadRequestException('Choose a class');
@@ -404,6 +442,175 @@ export class RecordingService {
        ORDER BY name ASC`,
       [classId],
     );
+  }
+
+  private async endTermSheet(user: User, cls: any, term: any, yearId: number) {
+    await ensureTermReportTables(this.db);
+    const year = primaryYear(cls.p_level_name);
+    if (!year) throw new BadRequestException('This class does not have an end-of-term report');
+    const copy = termReport(year);
+    const supervisor = SUPERVISORS.includes(user.role);
+    const classTeacher = cls.teacher_id === user.id || supervisor;
+    let subjects = copy.subjects;
+    if (!classTeacher) {
+      const assigned: { code: string; name: string }[] = await this.db.query(
+        `SELECT s.code, s.name FROM teaching_assignments ta
+         JOIN subjects s ON s.id = ta.subject_id
+         WHERE ta.teacher_id = $1 AND ta.class_id = $2`,
+        [user.id, cls.id],
+      );
+      const owners = new Set<TermOwner>();
+      for (const row of assigned) {
+        const code = canonicalSubject(row.code, row.name);
+        if (code) owners.add(code);
+        const blob = `${row.code} ${row.name}`.toUpperCase();
+        if (blob.includes('ESR')) owners.add('SRS');
+      }
+      subjects = subjects.filter((s) => owners.has(s.owner));
+    }
+    const students = await this.roster(cls.id);
+    const ids = students.map((s: any) => s.id);
+    const codes = subjects.map((s) => s.code);
+    const marks: any[] = ids.length && codes.length
+      ? await this.db.query(
+          `SELECT student_id, subject_code, test, exam FROM term_report_marks
+           WHERE term_id = $1 AND student_id = ANY($2) AND subject_code = ANY($3)`,
+          [term.id, ids, codes],
+        )
+      : [];
+    const notes: any[] = classTeacher && ids.length
+      ? await this.db.query(
+          `SELECT student_id, conduct, observation FROM term_report_notes
+           WHERE term_id = $1 AND student_id = ANY($2)`,
+          [term.id, ids],
+        )
+      : [];
+    const verdicts: any[] = classTeacher && ids.length
+      ? await this.db.query(
+          `SELECT student_id, verdict FROM term_report_verdicts
+           WHERE academic_year_id = $1 AND student_id = ANY($2)`,
+          [yearId, ids],
+        )
+      : [];
+    const num = (v: any) => (v === null || v === undefined ? null : Number(v));
+    return {
+      mode: 'endterm' as const,
+      class_id: cls.id,
+      label: cls.label,
+      term,
+      locked: term.status !== 'active',
+      class_teacher: classTeacher,
+      level: copy.level,
+      students,
+      subjects: subjects.map((s) => ({ code: s.code, name: s.name, test_max: s.test, exam_max: s.exam, core: s.core })),
+      marks: marks.map((r) => ({
+        student_id: r.student_id,
+        subject_code: r.subject_code,
+        test: num(r.test),
+        exam: num(r.exam),
+      })),
+      conducts: notes.map((r) => ({
+        student_id: r.student_id,
+        conduct: num(r.conduct),
+        observation: r.observation ?? '',
+      })),
+      verdicts: verdicts.map((r) => ({ student_id: r.student_id, verdict: r.verdict })),
+      verdict_options: VERDICTS,
+    };
+  }
+
+  private async saveEndTerm(user: User, dto: SaveRecordingInput, sheet: any, yearId?: number) {
+    const term = sheet.term;
+    const touchingMarks = !!(dto.term_marks?.length || dto.conducts?.length);
+    if (touchingMarks && term.status !== 'active') {
+      throw new BadRequestException(
+        term.status === 'closed'
+          ? `${term.name} is closed. Its marks stay as they were recorded.`
+          : `${term.name} is not open yet. The dean opens the term before marks are recorded.`,
+      );
+    }
+    const roster = new Set(sheet.students.map((s: any) => s.id));
+    const onRoster = (id: number) => {
+      if (!roster.has(id)) throw new BadRequestException('One of these pupils is not in this class');
+    };
+    const allowed = new Map<string, { test: number; exam: number }>(
+      sheet.subjects.map((s: { code: string; test_max: number; exam_max: number }) => [s.code, { test: s.test_max, exam: s.exam_max }]),
+    );
+    const verdicts = new Set(VERDICTS.map((v) => v.value));
+    await this.db.transaction(async (manager) => {
+      for (const entry of dto.term_marks ?? []) {
+        onRoster(entry.student_id);
+        const max = allowed.get(entry.subject_code);
+        if (!max) throw new ForbiddenException('That subject is not yours to record on this report');
+        const test = this.boundMark(entry.test, max.test, 'Test');
+        const exam = this.boundMark(entry.exam, max.exam, 'Exam');
+        if (test === null && exam === null) {
+          await manager.query(
+            `DELETE FROM term_report_marks WHERE term_id = $1 AND student_id = $2 AND subject_code = $3`,
+            [term.id, entry.student_id, entry.subject_code],
+          );
+          continue;
+        }
+        await manager.query(
+          `INSERT INTO term_report_marks
+             (class_id, term_id, student_id, subject_code, test, exam, updated_by, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+           ON CONFLICT (term_id, student_id, subject_code)
+           DO UPDATE SET test = EXCLUDED.test, exam = EXCLUDED.exam, class_id = EXCLUDED.class_id,
+             updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [dto.class_id, term.id, entry.student_id, entry.subject_code, test, exam, user.id],
+        );
+      }
+      if (sheet.class_teacher) {
+        for (const entry of dto.conducts ?? []) {
+          onRoster(entry.student_id);
+          const conduct = this.boundMark(entry.conduct, CONDUCT_MAX, 'Conduct');
+          const text = (entry.observation ?? '').replace(/\s+/g, ' ').trim();
+          if (text.length > 120) throw new BadRequestException('An observation can be at most 120 characters');
+          if (conduct === null && !text) {
+            await manager.query(
+              `DELETE FROM term_report_notes WHERE term_id = $1 AND student_id = $2`,
+              [term.id, entry.student_id],
+            );
+            continue;
+          }
+          await manager.query(
+            `INSERT INTO term_report_notes (term_id, student_id, conduct, observation, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, now())
+             ON CONFLICT (term_id, student_id)
+             DO UPDATE SET conduct = EXCLUDED.conduct, observation = EXCLUDED.observation,
+               updated_by = EXCLUDED.updated_by, updated_at = now()`,
+            [term.id, entry.student_id, conduct, text || null, user.id],
+          );
+        }
+        for (const entry of dto.verdicts ?? []) {
+          onRoster(entry.student_id);
+          if (entry.verdict && !verdicts.has(entry.verdict)) {
+            throw new BadRequestException('Choose one verdict of the jury');
+          }
+          if (!entry.verdict) {
+            await manager.query(
+              `DELETE FROM term_report_verdicts WHERE academic_year_id = $1 AND student_id = $2`,
+              [yearId, entry.student_id],
+            );
+            continue;
+          }
+          await manager.query(
+            `INSERT INTO term_report_verdicts (academic_year_id, student_id, verdict, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, now())
+             ON CONFLICT (academic_year_id, student_id)
+             DO UPDATE SET verdict = EXCLUDED.verdict, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+            [yearId, entry.student_id, entry.verdict, user.id],
+          );
+        }
+      }
+    });
+  }
+
+  private boundMark(value: number | null | undefined, max: number, label: string): number | null {
+    if (value === null || value === undefined) return null;
+    if (value < 0 || value > max) throw new BadRequestException(`${label} must be between 0 and ${max}`);
+    return Math.round(value * 100) / 100;
   }
 
   private async midtermSheet(user: User, cls: any, term: any) {

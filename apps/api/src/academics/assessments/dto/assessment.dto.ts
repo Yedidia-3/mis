@@ -146,6 +146,58 @@ export class RecordingObservationDto {
   observation?: string | null;
 }
 
+export class RecordingTermMarkDto {
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  student_id: number;
+
+  @IsString()
+  @Length(1, 16)
+  subject_code: string;
+
+  @IsOptional()
+  @IsNumber(NUMBER_OPTS, { message: 'A mark must be a number with at most 2 decimal places' })
+  @Min(0)
+  @Max(RULES.SCORE_MAX)
+  test?: number | null;
+
+  @IsOptional()
+  @IsNumber(NUMBER_OPTS, { message: 'A mark must be a number with at most 2 decimal places' })
+  @Min(0)
+  @Max(RULES.SCORE_MAX)
+  exam?: number | null;
+}
+
+export class RecordingConductDto {
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  student_id: number;
+
+  @IsOptional()
+  @IsNumber(NUMBER_OPTS, { message: 'Conduct must be a number' })
+  @Min(0)
+  @Max(40)
+  conduct?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 120)
+  observation?: string | null;
+}
+
+export class RecordingVerdictDto {
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  student_id: number;
+
+  @IsOptional()
+  @IsIn(['promoted', 'advised_to_repeat', 'discontinued', 'proposed_to_resit', 'second_promoted', 'second_advised'])
+  verdict?: string | null;
+}
+
 export class RecordingDecisionDto {
   @IsInt()
   @Min(1)
@@ -184,6 +236,31 @@ export class SaveRecordingDto {
   @Min(1)
   @Max(RULES.ID_MAX)
   term_id: number;
+
+  @IsOptional()
+  @IsIn(['midterm', 'end_of_term'])
+  paper?: 'midterm' | 'end_of_term';
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5000)
+  @ValidateNested({ each: true })
+  @Type(() => RecordingTermMarkDto)
+  term_marks?: RecordingTermMarkDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(400)
+  @ValidateNested({ each: true })
+  @Type(() => RecordingConductDto)
+  conducts?: RecordingConductDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(400)
+  @ValidateNested({ each: true })
+  @Type(() => RecordingVerdictDto)
+  verdicts?: RecordingVerdictDto[];
 
   @IsOptional()
   @IsArray()

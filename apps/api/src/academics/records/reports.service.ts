@@ -10,10 +10,16 @@ import {
 } from './bulletin';
 import { ensureBulletinSubjects } from './bulletin-setup';
 import { bandOf, SCHOOL_BANDS } from './school-band';
+import {
+  CONDUCT_MAX, percent1, sheetMax, TERM_SCHOOL, termLine, termReport, termTitle, VERDICTS,
+} from './term-bulletin';
+import { ensureTermReportTables } from './term-tables';
 
 export const KIND_LABELS: Record<string, string> = {
   mid_term: 'Mid-term',
   nursery: 'Nursery bulletin',
+  end_of_term: 'End of term',
+  end_of_year: 'Annual report',
 };
 
 export interface Issue {
@@ -80,15 +86,21 @@ export class ReportsService {
     );
   }
 
-  private assertKind(kind: ReportKind): 'mid_term' | 'nursery' {
-    if (kind === 'mid_term' || kind === 'nursery') return kind;
-    throw new BadRequestException('End of term and end of year reports are produced in CAMIS. This system prints the nursery bulletin and the mid-term.');
+  private assertKind(kind: ReportKind): 'mid_term' | 'nursery' | 'end_of_term' | 'end_of_year' {
+    if (kind === 'mid_term' || kind === 'nursery' || kind === 'end_of_term' || kind === 'end_of_year') return kind;
+    throw new BadRequestException('Choose the nursery bulletin, the mid-term, the end of term, or the annual report');
+  }
+
+  private yearScoped(kind: string): boolean {
+    return kind === 'nursery' || kind === 'end_of_year';
   }
 
   async buildClass(classId: number, kind: ReportKind, termId?: number) {
     const printed = this.assertKind(kind);
     const cls = await this.loadClass(classId);
     if (printed === 'nursery') return this.buildNursery(cls);
+    if (printed === 'end_of_term') return this.buildEndOfTerm(cls, termId);
+    if (printed === 'end_of_year') return this.buildAnnual(cls);
     return this.buildMidterm(cls, termId);
   }
 
@@ -323,6 +335,275 @@ export class ReportsService {
     };
   }
 
+  private async buildEndOfTerm(cls: any, termId?: number) {
+    if (cls.band === 'nursery') {
+      throw new BadRequestException('Nursery classes use the nursery bulletin, not the end-of-term report');
+    }
+    if (!termId) throw new BadRequestException('Choose a term');
+    await ensureTermReportTables(this.db);
+    const year = primaryYear(cls.p_level_name);
+    const issues: Issue[] = [];
+    if (!year) issues.push({ level: 'blocking', message: `${cls.p_level_name} does not have an end-of-term report` });
+    const copy = year ? termReport(year) : null;
+    const term = await this.loadTerm(termId, cls.academic_year_id);
+    const roster = await this.roster(cls.id);
+    if (!roster.length) issues.push({ level: 'blocking', message: 'This class has no pupils' });
+    const subjects = copy?.subjects ?? [];
+    const ids = roster.map((s: any) => s.id);
+    const markRows: any[] = ids.length
+      ? await this.db.query(
+          `SELECT student_id, subject_code, test, exam FROM term_report_marks
+           WHERE class_id = $1 AND term_id = $2 AND student_id = ANY($3)`,
+          [cls.id, term.id, ids],
+        )
+      : [];
+    const notes: any[] = ids.length
+      ? await this.db.query(
+          `SELECT student_id, conduct, observation FROM term_report_notes
+           WHERE term_id = $1 AND student_id = ANY($2)`,
+          [term.id, ids],
+        )
+      : [];
+    const byMark = new Map<string, { test: number | null; exam: number | null }>();
+    for (const row of markRows) {
+      byMark.set(`${row.student_id}:${row.subject_code}`, {
+        test: row.test === null ? null : Number(row.test),
+        exam: row.exam === null ? null : Number(row.exam),
+      });
+    }
+    const byNote = new Map(notes.map((n) => [n.student_id, n]));
+    for (const subject of subjects) {
+      const any = markRows.some((r) => r.subject_code === subject.code && (r.test !== null || r.exam !== null));
+      if (!any) issues.push({ level: 'warning', message: `No marks entered for ${subject.name}` });
+    }
+
+    const students = roster.map((st: any) => {
+      const lines = subjects.map((subject) => termLine(subject, byMark.get(`${st.id}:${subject.code}`)));
+      const total = Math.round((lines.reduce((n, l) => n + l.total, 0) + Number.EPSILON) * 100) / 100;
+      const max = sheetMax(subjects);
+      const flags = lines.flatMap((l) => [...l.test.flags, ...l.exam.flags].map((f) => f.message));
+      const note = byNote.get(st.id);
+      const conduct = note?.conduct === null || note?.conduct === undefined ? null : Number(note.conduct);
+      if (conduct === null) flags.push('No conduct recorded');
+      return {
+        student_id: st.id,
+        name: st.name,
+        student_id_number: st.student_id_number,
+        subjects: lines.map((l, index) => ({ subject_id: index + 1, ...l })),
+        nursery: null,
+        conduct,
+        observation: note?.observation ?? '',
+        verdict: null,
+        term_positions: null,
+        term_percentages: null,
+        total,
+        max_total: max,
+        percentage: percent1(total, max),
+        position: null as number | null,
+        class_size: roster.length,
+        flagged_count: lines.filter((l) => l.test.flags.length || l.exam.flags.length).length + (conduct === null ? 1 : 0),
+        flags,
+      };
+    });
+    const ranks = rankTotals(students.map((s) => ({ id: s.student_id, total: s.total })));
+    for (const s of students) s.position = ranks.get(s.student_id) ?? null;
+    for (const subject of subjects) {
+      const totals = students.map((s) => {
+        const line = s.subjects.find((l) => l.code === subject.code);
+        return { id: s.student_id, total: line ? line.total : null };
+      });
+      const places = rankTotals(totals);
+      for (const s of students) {
+        const line = s.subjects.find((l) => l.code === subject.code);
+        if (line) line.rank = places.get(s.student_id) ?? null;
+      }
+    }
+
+    return {
+      header: {
+        ...TERM_SCHOOL,
+        layout: 'term_card' as const,
+        kind: 'end_of_term' as const,
+        kind_label: KIND_LABELS.end_of_term,
+        title: 'REPORT CARD',
+        option: copy?.option ?? '',
+        level_value: copy?.level ?? '',
+        term_label: termTitle(term.sequence),
+        conduct_max: CONDUCT_MAX,
+        academic_year: cls.academic_year_name,
+        date: term.end_date || kigaliToday(),
+        term: { id: term.id, name: term.name, sequence: term.sequence, status: term.status },
+        terms: [],
+        areas: [],
+        class: { id: cls.id, label: cls.label, p_level: cls.p_level_name, p_level_id: cls.p_level_id, band: cls.band },
+        class_teacher: cls.class_teacher_name ?? null,
+      },
+      issues,
+      can_generate: !issues.some((i) => i.level === 'blocking'),
+      students,
+    };
+  }
+
+  private async buildAnnual(cls: any) {
+    if (cls.band === 'nursery') {
+      throw new BadRequestException('Nursery classes use the nursery bulletin, not the annual report');
+    }
+    await ensureTermReportTables(this.db);
+    const yearNum = primaryYear(cls.p_level_name);
+    const issues: Issue[] = [];
+    if (!yearNum) issues.push({ level: 'blocking', message: `${cls.p_level_name} does not have an annual report` });
+    const copy = yearNum ? termReport(yearNum) : null;
+    const subjects = copy?.subjects ?? [];
+    const roster = await this.roster(cls.id);
+    if (!roster.length) issues.push({ level: 'blocking', message: 'This class has no pupils' });
+    const terms: TermRow[] = await this.db.query(
+      `SELECT id, name, sequence, status, academic_year_id, end_date::text AS end_date
+       FROM terms WHERE academic_year_id = $1 AND sequence BETWEEN 1 AND 3
+       ORDER BY sequence ASC`,
+      [cls.academic_year_id],
+    );
+    if (!terms.length) issues.push({ level: 'blocking', message: 'Set up the three terms before printing the annual report' });
+    const ids = roster.map((s: any) => s.id);
+    const termIds = terms.map((t) => t.id);
+    const markRows: any[] = ids.length && termIds.length
+      ? await this.db.query(
+          `SELECT term_id, student_id, subject_code, test, exam FROM term_report_marks
+           WHERE student_id = ANY($1) AND term_id = ANY($2)`,
+          [ids, termIds],
+        )
+      : [];
+    const notes: any[] = ids.length && termIds.length
+      ? await this.db.query(
+          `SELECT term_id, student_id, conduct, observation FROM term_report_notes
+           WHERE student_id = ANY($1) AND term_id = ANY($2)`,
+          [ids, termIds],
+        )
+      : [];
+    const verdicts: any[] = ids.length
+      ? await this.db.query(
+          `SELECT student_id, verdict FROM term_report_verdicts
+           WHERE academic_year_id = $1 AND student_id = ANY($2)`,
+          [cls.academic_year_id, ids],
+        )
+      : [];
+    const markKey = new Map<string, { test: number | null; exam: number | null }>();
+    for (const row of markRows) {
+      markKey.set(`${row.term_id}:${row.student_id}:${row.subject_code}`, {
+        test: row.test === null ? null : Number(row.test),
+        exam: row.exam === null ? null : Number(row.exam),
+      });
+    }
+    const noteKey = new Map(notes.map((n) => [`${n.term_id}:${n.student_id}`, n]));
+    const verdictKey = new Map(verdicts.map((v) => [v.student_id, v.verdict]));
+    const slots = [1, 2, 3].map((sequence) => terms.find((t) => t.sequence === sequence) ?? null);
+    const fullMax = sheetMax(subjects);
+
+    const students = roster.map((st: any) => {
+      const perTerm = slots.map((slot) => {
+        if (!slot) return null;
+        const lines = subjects.map((subject) => termLine(subject, markKey.get(`${slot.id}:${st.id}:${subject.code}`)));
+        const any = lines.some((l) => !l.test.flags.length || !l.exam.flags.length);
+        if (!any) return null;
+        const total = Math.round((lines.reduce((n, l) => n + l.total, 0) + Number.EPSILON) * 100) / 100;
+        return { lines, total, percentage: percent1(total, fullMax) };
+      });
+      const counted = perTerm.filter((t): t is NonNullable<typeof t> => !!t);
+      const annualTotal = Math.round((counted.reduce((n, t) => n + t.total, 0) + Number.EPSILON) * 100) / 100;
+      const annualMax = fullMax * counted.length;
+      const subjectLines = subjects.map((subject, index) => {
+        const termsForSubject = perTerm.map((term) => {
+          if (!term) return null;
+          const line = term.lines.find((l) => l.code === subject.code)!;
+          return { test: line.test.value, exam: line.exam.value, total: line.total };
+        });
+        const annual = termsForSubject.reduce((n, t) => n + (t?.total ?? 0), 0);
+        const present = perTerm.filter(Boolean).length;
+        return {
+          subject_id: index + 1,
+          code: subject.code,
+          name: subject.name,
+          core: subject.core,
+          test_max: subject.test,
+          exam_max: subject.exam,
+          terms: termsForSubject,
+          annual_total: Math.round((annual + Number.EPSILON) * 100) / 100,
+          annual_max: (subject.test + subject.exam) * present,
+          percentage: present ? percent1(annual, (subject.test + subject.exam) * present) : null,
+        };
+      });
+      const flags: string[] = [];
+      const noteLines = slots.map((slot) => {
+        if (!slot) return { conduct: null as number | null, observation: '' };
+        const note = noteKey.get(`${slot.id}:${st.id}`);
+        return {
+          conduct: note?.conduct === null || note?.conduct === undefined ? null : Number(note.conduct),
+          observation: note?.observation ?? '',
+        };
+      });
+      const verdict = verdictKey.get(st.id) ?? null;
+      if (!verdict) flags.push('No verdict of the jury');
+      return {
+        student_id: st.id,
+        name: st.name,
+        student_id_number: st.student_id_number,
+        subjects: subjectLines,
+        nursery: null,
+        conduct: null,
+        observation: null,
+        verdict,
+        term_positions: [null, null, null] as (number | null)[],
+        term_percentages: perTerm.map((t) => t?.percentage ?? null),
+        conducts: noteLines.map((n) => n.conduct),
+        observations: noteLines.map((n) => n.observation),
+        total: annualTotal,
+        max_total: annualMax,
+        percentage: percent1(annualTotal, annualMax),
+        position: null as number | null,
+        class_size: roster.length,
+        flagged_count: verdict ? 0 : 1,
+        flags,
+      };
+    });
+
+    for (let i = 0; i < 3; i++) {
+      const totals = students.map((s) => {
+        if (s.term_percentages[i] === null) return { id: s.student_id, total: null };
+        const lineTotal = s.subjects.reduce((n, subject) => n + (subject.terms[i]?.total ?? 0), 0);
+        return { id: s.student_id, total: lineTotal };
+      });
+      const places = rankTotals(totals);
+      for (const s of students) s.term_positions[i] = places.get(s.student_id) ?? null;
+    }
+    const annualRanks = rankTotals(students.map((s) => ({ id: s.student_id, total: s.max_total > 0 ? s.total : null })));
+    for (const s of students) s.position = annualRanks.get(s.student_id) ?? null;
+
+    return {
+      header: {
+        ...TERM_SCHOOL,
+        layout: 'annual' as const,
+        kind: 'end_of_year' as const,
+        kind_label: KIND_LABELS.end_of_year,
+        title: 'PROGRESSIVE SCHOOL REPORT',
+        option: copy?.option ?? '',
+        level_value: copy?.level ?? '',
+        conduct_max: CONDUCT_MAX,
+        verdicts: VERDICTS,
+        academic_year: cls.academic_year_name,
+        date: kigaliToday(),
+        term: null,
+        terms: slots.map((t, i) => t
+          ? { id: t.id, name: t.name, sequence: t.sequence, status: t.status }
+          : { id: 0, name: termTitle(i + 1), sequence: i + 1, status: 'upcoming' as const }),
+        areas: [],
+        class: { id: cls.id, label: cls.label, p_level: cls.p_level_name, p_level_id: cls.p_level_id, band: cls.band },
+        class_teacher: cls.class_teacher_name ?? null,
+      },
+      issues,
+      can_generate: !issues.some((i) => i.level === 'blocking'),
+      students,
+    };
+  }
+
   async listClasses(kind: ReportKind, termId?: number) {
     const printed = this.assertKind(kind);
     const year = await this.activeYear();
@@ -332,10 +613,11 @@ export class ReportsService {
        FROM terms WHERE academic_year_id = $1 ORDER BY sequence ASC`,
       [year.id],
     );
-    if (printed === 'mid_term' && !termId) {
+    const needsTerm = printed === 'mid_term' || printed === 'end_of_term';
+    if (needsTerm && !termId) {
       return { academic_year: year, terms, sections: [] };
     }
-    if (printed === 'mid_term' && termId && !terms.some((t: any) => t.id === termId)) {
+    if (needsTerm && termId && !terms.some((t: any) => t.id === termId)) {
       throw new BadRequestException('That term belongs to a different academic year');
     }
 
@@ -353,7 +635,7 @@ export class ReportsService {
        LEFT JOIN users u ON u.id = c.teacher_id
        WHERE pl.academic_year_id = $1 AND c.status = 'active' AND c.distributed_at IS NOT NULL
        ORDER BY pl.name ASC, c.name ASC`,
-      [year.id, printed, printed === 'nursery' ? null : termId ?? null],
+      [year.id, printed, this.yearScoped(printed) ? null : termId ?? null],
     );
 
     const bands = SCHOOL_BANDS.filter((b) => (b.key === 'nursery') === (printed === 'nursery'));
@@ -376,7 +658,7 @@ export class ReportsService {
     const stored: any[] = await this.db.query(
       `SELECT student_id, generated_at FROM report_cards
        WHERE class_id = $1 AND kind = $2 AND term_id IS NOT DISTINCT FROM $3::int`,
-      [classId, printed, printed === 'nursery' ? null : termId ?? null],
+      [classId, printed, this.yearScoped(printed) ? null : termId ?? null],
     );
     const generatedAt = new Map(stored.map((r) => [r.student_id, r.generated_at]));
     return {
@@ -390,7 +672,7 @@ export class ReportsService {
     user: User,
   ) {
     const printed = this.assertKind(dto.kind);
-    const termId = printed === 'nursery' ? undefined : dto.term_id;
+    const termId = this.yearScoped(printed) ? undefined : dto.term_id;
     const built = await this.buildClass(dto.class_id, printed, termId);
 
     const blocking = built.issues.filter((i) => i.level === 'blocking');
@@ -432,6 +714,13 @@ export class ReportsService {
           student: { id: s.student_id, name: s.name, student_id_number: s.student_id_number },
           subjects: s.subjects,
           nursery: s.nursery,
+          conduct: (s as any).conduct ?? null,
+          observation: (s as any).observation ?? null,
+          verdict: (s as any).verdict ?? null,
+          term_positions: (s as any).term_positions ?? null,
+          term_percentages: (s as any).term_percentages ?? null,
+          conducts: (s as any).conducts ?? null,
+          observations: (s as any).observations ?? null,
           total: s.total,
           max_total: s.max_total,
           percentage: s.percentage,
@@ -477,7 +766,7 @@ export class ReportsService {
        WHERE rc.class_id = $1 AND rc.kind = $2 AND rc.term_id IS NOT DISTINCT FROM $3::int
          AND st.current_class_id = $1 AND st.status::text <> 'transferred'
        ORDER BY st.name ASC`,
-      [classId, printed, printed === 'nursery' ? null : termId ?? null],
+      [classId, printed, this.yearScoped(printed) ? null : termId ?? null],
     );
     return {
       class: { id: cls.id, label: cls.label },

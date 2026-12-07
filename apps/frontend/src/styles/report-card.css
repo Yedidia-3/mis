@@ -79,6 +79,27 @@
 .print-root { display: none; }
 
 @page nursery { size: A4 portrait; margin: 8mm; }
+@page termcard { size: A4 portrait; margin: 8mm; }
+
+.et-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; font-weight: 700; font-size: 8pt; gap: 6px; }
+.et-right { text-align: right; }
+.et-logo { height: 16mm; width: auto; justify-self: center; }
+.et-title { text-align: center; font-size: 13pt; letter-spacing: 0.04em; margin: 0.3em 0; }
+.et-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 0.1em 1em; font-size: 8.5pt; margin-bottom: 0.4em; }
+.et-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.5pt; }
+.et-table th, .et-table td { border: 1px solid #000; text-align: center; padding: 1px 2px; height: 16px; }
+.et-name { text-align: left !important; font-weight: 700; padding-left: 3px !important; }
+.et-foot td { font-weight: 700; }
+.et-group td { text-align: left !important; font-weight: 700; background: #f3f3f3; }
+.et-sign { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 8pt; }
+.et-sign td { border: 1px solid #000; height: 28px; vertical-align: top; padding: 3px; width: 50%; }
+.et-annual { font-size: 6.4pt; }
+.et-annual th, .et-annual td { height: 13px; }
+.et-annual-foot { display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; margin-top: 6px; font-size: 8pt; }
+.et-annual-foot ul { list-style: none; margin: 0.2em 0 0.6em; padding: 0; }
+.et-chosen { font-weight: 700; text-decoration: underline; }
+.et-head-sign { margin-top: 0.8em; font-weight: 700; }
+.term-card, .annual-card { max-width: 190mm; }
 
 @media print {
   @page { size: landscape; margin: 7mm 6mm 7mm 6mm; }
@@ -98,5 +119,6 @@
   .print-page:last-child { break-after: auto; page-break-after: auto; }
   /* The sheet itself prints at 87%. */
   .report-card { max-width: none; zoom: 0.87; }
+  .term-card, .annual-card { zoom: 0.96; }
   .rc-flag { background: none !important; outline: none !important; }
 }
