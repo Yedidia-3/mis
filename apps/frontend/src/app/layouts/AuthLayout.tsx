@@ -64,7 +64,7 @@ const navItems = {
     { icon: CalendarRange,   label: "Terms",             path: "/dean/terms" },
     { icon: ClipboardCheck,  label: "Academic Records",  path: "/dean/academic-records" },
     { icon: FileSpreadsheet, label: "Report Generation", path: "/dean/reports" },
-    { icon: BarChart3,       label: "Report Summaries",  path: "/dean/report-summaries" },
+    { icon: BarChart3,       label: "Transcripts",       path: "/dean/transcripts" },
   ],
   principal: [
     { icon: LayoutDashboard, label: "Dashboard",         path: "/principal/dashboard" },
@@ -76,7 +76,7 @@ const navItems = {
   teacher: [
     { icon: LayoutDashboard, label: "Dashboard",          path: "/teacher/dashboard" },
     { icon: BookOpen,        label: "My Classes",         path: "/teacher/my-classes" },
-    { icon: BarChart3,       label: "Report Summaries",   path: "/teacher/report-summaries" },
+    { icon: BarChart3,       label: "Transcripts",        path: "/teacher/transcripts" },
     { icon: Users,           label: "Students",           path: "/students" },
     { icon: ClipboardCheck,  label: "Attendance History", path: "/teacher/attendance-history" },
     { icon: CalendarRange,   label: "Terms",              path: "/terms" },

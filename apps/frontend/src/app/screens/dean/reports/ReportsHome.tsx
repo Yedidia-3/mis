@@ -18,6 +18,7 @@ export function ReportsHome() {
   const [params, setParams] = useSearchParams();
   const termParam = params.get("term");
   const termId = termParam && /^\d{1,10}$/.test(termParam) ? termParam : null;
+  const paper = params.get("paper") === "end_of_term" ? "end_of_term" : "mid_term";
   const [mid, setMid] = useState<Data | null>(null);
   const [nursery, setNursery] = useState<Data | null>(null);
   const [endTerm, setEndTerm] = useState<Data | null>(null);
@@ -62,7 +63,7 @@ export function ReportsHome() {
   return (
     <div className="space-y-8">
       <PageHeader title="Report Generation"
-        subtitle="Nursery, mid-term, end of term, and the annual progressive report. Teachers record the marks. The maxima are the ones on the printed sheets." />
+        subtitle="Nursery, then mid-term or end of term for the same classes, and the annual progressive report. Teachers record the marks." />
 
       {error ? <ErrorState message={error} onRetry={load} /> : !mid || !nursery || !endTerm || !annual ? <Loading /> : !mid.academic_year ? (
         <EmptyState icon={<FileText size={44} />} title="No active academic year" />
@@ -74,11 +75,17 @@ export function ReportsHome() {
           </section>
 
           <section className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>Mid-term</h2>
+            <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+              <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>Primary reports</h2>
+              <PaperSwitch value={paper} onChange={(next) => {
+                const nextParams: Record<string, string> = {};
+                if (termId) nextParams.term = termId;
+                if (next === "end_of_term") nextParams.paper = "end_of_term";
+                setParams(nextParams);
+              }} />
               {mid.terms.length > 0 && (
-                <Select value={termId ?? ""} onValueChange={(v) => setParams({ term: v })}>
-                  <SelectTrigger className="w-full sm:w-48 bg-white"><SelectValue placeholder="Choose term" /></SelectTrigger>
+                <Select value={termId ?? ""} onValueChange={(v) => setParams(paper === "end_of_term" ? { term: v, paper } : { term: v })}>
+                  <SelectTrigger className="w-full sm:w-48 bg-white" aria-label="Term"><SelectValue placeholder="Choose term" /></SelectTrigger>
                   <SelectContent>
                     {mid.terms.map((t) => (
                       <SelectItem key={t.id} value={String(t.id)}>
@@ -91,22 +98,21 @@ export function ReportsHome() {
             </div>
             {mid.terms.length === 0 ? (
               <EmptyState icon={<FileText size={44} />} title="No terms set up yet">
-                Add the year's terms from Terms before printing mid-term bulletins.
+                Add the year's terms from Terms before printing these reports.
               </EmptyState>
             ) : !termId ? <Loading /> : (
-              <ClassGrid sections={mid.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=mid_term&term=${termId}`)} />
+              <ClassGrid
+                sections={(paper === "end_of_term" ? endTerm : mid).sections}
+                onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=${paper}&term=${termId}`)}
+              />
             )}
-            {termName && <p className="text-xs" style={{ color: "var(--mid-gray)" }}>Mid-term bulletins for {termName}. Each subject is out of the maximum on the school's sheet.</p>}
-          </section>
-
-          <section className="space-y-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>End of term</h2>
-            {!termId ? <Loading /> : (
-              <ClassGrid sections={endTerm.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=end_of_term&term=${termId}`)} />
+            {termName && (
+              <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
+                {paper === "end_of_term"
+                  ? `End-of-term report cards for ${termName}. Each subject has a test and an exam.`
+                  : `Mid-term bulletins for ${termName}. Each subject is out of the maximum on the school's sheet.`}
+              </p>
             )}
-            <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
-              Report card for {termName ?? "the chosen term"}. Each subject has a test and an exam. Teachers enter both from the class list.
-            </p>
           </section>
 
           <section className="space-y-3">
@@ -118,6 +124,32 @@ export function ReportsHome() {
           </section>
         </>
       )}
+    </div>
+  );
+}
+
+export function PaperSwitch({
+  value, onChange,
+}: {
+  value: "mid_term" | "end_of_term";
+  onChange: (next: "mid_term" | "end_of_term") => void;
+}) {
+  const options = [
+    { id: "mid_term" as const, label: "Mid-term" },
+    { id: "end_of_term" as const, label: "End of term" },
+  ];
+  return (
+    <div className="inline-flex rounded-xl border p-1 bg-white w-fit" style={{ borderColor: "var(--border)" }} role="tablist" aria-label="Report paper">
+      {options.map((opt) => {
+        const on = value === opt.id;
+        return (
+          <button key={opt.id} type="button" role="tab" aria-selected={on} onClick={() => onChange(opt.id)}
+            className="px-3 py-1.5 rounded-lg text-sm font-medium"
+            style={on ? { backgroundColor: "var(--navy-blue)", color: "#fff" } : { color: "var(--dark-gray)" }}>
+            {opt.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

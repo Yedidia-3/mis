@@ -47,7 +47,7 @@ export class SummaryService {
   /** What one teacher may see: their lessons, and read-only class sheets when they are class teacher. */
   async mine(user: User, termId?: number) {
     if (user.role !== 'teacher' && !SUPERVISORS.includes(user.role)) {
-      throw new ForbiddenException('Report summaries are for teachers and the dean');
+      throw new ForbiddenException('Transcripts are for teachers and the dean');
     }
     const ctx = await this.context(termId);
     if (!ctx) {
@@ -118,7 +118,7 @@ export class SummaryService {
     if (!ctx) throw new BadRequestException('No active academic year');
     const classes = await this.primaryClasses(ctx.year.id);
     const cls = classes.find((c) => c.id === classId);
-    if (!cls) throw new BadRequestException('That class is not on the mid-term summary');
+    if (!cls) throw new BadRequestException('That class is not on the mid-term transcript');
 
     if (!SUPERVISORS.includes(user.role)) {
       if (user.role !== 'teacher') throw new ForbiddenException();
@@ -127,7 +127,7 @@ export class SummaryService {
           `SELECT 1 FROM teaching_assignments WHERE teacher_id = $1 AND class_id = $2 LIMIT 1`,
           [user.id, classId],
         )).length;
-      if (!allowed) throw new ForbiddenException('You can only open summaries for classes you teach');
+      if (!allowed) throw new ForbiddenException('You can only open transcripts for classes you teach');
     }
 
     const built = await this.buildClass(cls, ctx.term.id);
@@ -155,7 +155,7 @@ export class SummaryService {
    */
   async ask(user: User, question: string, termId?: number) {
     const q = (question ?? '').trim();
-    if (q.length < 3) throw new BadRequestException('Ask a short question about the mid-term summary');
+    if (q.length < 3) throw new BadRequestException('Ask a short question about the mid-term transcript');
     if (q.length > 400) throw new BadRequestException('Keep the question under 400 characters');
 
     const summary = SUPERVISORS.includes(user.role)
@@ -182,7 +182,7 @@ export class SummaryService {
 
   private assertDean(user: User) {
     if (!SUPERVISORS.includes(user.role)) {
-      throw new ForbiddenException('Only the dean can open the school report summary');
+      throw new ForbiddenException('Only the dean can open the school transcript');
     }
   }
 
@@ -564,7 +564,7 @@ export class SummaryService {
       const key = line.split(':')[0]?.toLowerCase() ?? '';
       if (key && q.includes(key.replace(/\s+/g, ' ').trim().slice(0, 12))) return line;
     }
-    return `From the mid-term summary:\n${lines.slice(0, 8).join('\n')}`;
+    return `From the mid-term transcript:\n${lines.slice(0, 8).join('\n')}`;
   }
 
   private nvidiaApiKey(): string {
@@ -600,7 +600,7 @@ export class SummaryService {
           {
             role: 'system',
             content:
-              'You answer short questions about Jericho School mid-term report summaries. Use only the facts given. If the facts do not say, say you do not know. Keep answers under 80 words.',
+              'You answer short questions about Jericho School mid-term transcripts. Use only the facts given. If the facts do not say, say you do not know. Keep answers under 80 words.',
           },
           { role: 'user', content: `Facts:\n${facts}\n\nQuestion: ${question}` },
         ],

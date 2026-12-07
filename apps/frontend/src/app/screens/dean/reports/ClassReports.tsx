@@ -9,6 +9,7 @@ import { Checkbox } from "../../../components/ui/checkbox";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "../../../components/ui/dialog";
+import { PaperSwitch } from "./ReportsHome";
 import { PrintCards } from "./PrintCards";
 import { CardData, fmt, ReportCard, ReportHeader, SubjectLine } from "./ReportCard";
 
@@ -41,7 +42,7 @@ const asCard = (p: Preview, s: PreviewStudent): CardData => ({
 
 export function ClassReports() {
   const { classId = "" } = useParams();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const kindParam = params.get("kind");
   const kind = kindParam === "nursery" || kindParam === "mid_term" || kindParam === "end_of_term" || kindParam === "end_of_year" ? kindParam : null;
   const term = params.get("term");
@@ -60,7 +61,21 @@ export function ClassReports() {
   const [loadingPrint, setLoadingPrint] = useState(false);
 
   const query = needsTerm ? `kind=${kind}&term_id=${term}` : `kind=${kind}`;
-  const back = needsTerm ? `/dean/reports${term ? `?term=${term}` : ""}` : "/dean/reports";
+  const back = needsTerm
+    ? `/dean/reports?${new URLSearchParams({ ...(term ? { term } : {}), ...(kind === "end_of_term" ? { paper: "end_of_term" } : {}) }).toString()}`
+    : "/dean/reports";
+
+  const switchPaper = (next: "mid_term" | "end_of_term") => {
+    if (next === kind) return;
+    const nextParams = new URLSearchParams(params);
+    nextParams.set("kind", next);
+    setData(null);
+    setError(null);
+    setSelected(new Set());
+    setReview(null);
+    setConfirmFor(null);
+    setParams(nextParams);
+  };
 
   const load = useCallback(async () => {
     setError(null);
@@ -159,6 +174,10 @@ export function ClassReports() {
           </>
         }
       />
+
+      {(kind === "mid_term" || kind === "end_of_term") && (
+        <PaperSwitch value={kind} onChange={switchPaper} />
+      )}
 
       {(blocking.length > 0 || warnings.length > 0) && (
         <div className="space-y-2">

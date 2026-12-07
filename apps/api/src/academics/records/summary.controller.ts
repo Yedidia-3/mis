@@ -74,7 +74,7 @@ export class SummaryController {
     const data = await this.summaries.school(user, query.term_id);
     const term = data.term?.name ? String(data.term.name).replace(/\s+/g, '-') : 'mid-term';
     const year = data.academic_year?.name ? String(data.academic_year.name).replace(/\s+/g, '-') : 'year';
-    const filename = `Jericho-report-summaries-${year}-${term}`;
+    const filename = `Jericho-transcripts-${year}-${term}`;
     await this.sendExport(res, query.format, filename, () =>
       query.format === 'pdf' ? this.exports.schoolPdf(data) : this.exports.schoolXlsx(data),
     );
@@ -95,7 +95,7 @@ export class SummaryController {
   ) {
     const data = await this.summaries.mine(user, query.term_id);
     const term = data.term?.name ? String(data.term.name).replace(/\s+/g, '-') : 'mid-term';
-    const filename = `Jericho-my-report-summaries-${term}`;
+    const filename = `Jericho-my-transcripts-${term}`;
     await this.sendExport(res, query.format, filename, () =>
       query.format === 'pdf' ? this.exports.minePdf(data) : this.exports.mineXlsx(data),
     );

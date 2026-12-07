@@ -82,7 +82,7 @@ export function ReportSummaries() {
       setData(res);
       if (res.term) setTermId(String(res.term.id));
     } catch (e: any) {
-      setError(e?.message ?? "Could not load report summaries");
+      setError(e?.message ?? "Could not load transcripts");
     }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -110,7 +110,7 @@ export function ReportSummaries() {
       if (termId) q.set("term_id", termId);
       await downloadSummary(
         `/academics/summaries/school/export?${q}`,
-        `Jericho-report-summaries.${format}`,
+        `Jericho-transcripts.${format}`,
       );
       toast.success(format === "pdf" ? "PDF download started" : "Excel download started");
     } catch (e: any) {
@@ -120,12 +120,12 @@ export function ReportSummaries() {
     }
   };
 
-  if (error) return <div className="space-y-6"><PageHeader title="Report Summaries" /><ErrorState message={error} onRetry={() => load(termId)} /></div>;
+  if (error) return <div className="space-y-6"><PageHeader title="Transcripts" /><ErrorState message={error} onRetry={() => load(termId)} /></div>;
   if (!data) return <Loading />;
   if (!data.academic_year) {
     return (
       <div className="space-y-6">
-        <PageHeader title="Report Summaries" subtitle="Distribution of learners by performance bands, from mid-term marks." />
+        <PageHeader title="Transcripts" subtitle="Distribution of learners by performance bands, from mid-term marks." />
         <EmptyState icon={<Send size={44} />} title="No active academic year" />
       </div>
     );
@@ -147,7 +147,7 @@ export function ReportSummaries() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Report Summaries"
+        title="Transcripts"
         subtitle={`Distribution of learners according to performance bands · ${data.academic_year.name}${data.term ? ` · ${data.term.name}` : ""}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -395,7 +395,7 @@ export function ReportSummaries() {
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
-          Ask about this summary
+          Ask about this transcript
         </h2>
         <div className="flex flex-col sm:flex-row gap-2">
           <Input value={question} onChange={(e) => setQuestion(e.target.value)}
