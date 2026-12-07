@@ -31,6 +31,15 @@ class SummaryTermQuery {
   term_id?: number;
 }
 
+class CompareQuery extends SummaryTermQuery {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  class_id?: number;
+}
+
 class SummaryExportQuery extends SummaryTermQuery {
   @IsString()
   @IsIn(['pdf', 'xlsx'])
@@ -99,6 +108,12 @@ export class SummaryController {
     await this.sendExport(res, query.format, filename, () =>
       query.format === 'pdf' ? this.exports.minePdf(data) : this.exports.mineXlsx(data),
     );
+  }
+
+  @Get('compare')
+  @Roles('teacher', 'dean', 'principal', 'super_admin')
+  compare(@CurrentUser() user: User, @Query() query: CompareQuery) {
+    return this.summaries.compare(user, query.term_id, query.class_id);
   }
 
   @Get('classes/:classId')

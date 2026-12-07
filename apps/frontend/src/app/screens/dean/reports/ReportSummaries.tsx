@@ -2,6 +2,7 @@ import { FileSpreadsheet, FileText, Loader2, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, BASE_URL } from "../../../../lib/api";
+import { AverageChart, BandChart, ScaleComparison, SubjectChart } from "../../../components/analytics-charts";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../../components/academic";
 import { Button } from "../../../components/ui/button";
 import { Input } from "../../../components/ui/input";
@@ -148,7 +149,7 @@ export function ReportSummaries() {
     <div className="space-y-8">
       <PageHeader
         title="Analytics"
-        subtitle={`Distribution of learners according to performance bands · ${data.academic_year.name}${data.term ? ` · ${data.term.name}` : ""}`}
+        subtitle={`Charts of learner performance, with the tables underneath · ${data.academic_year.name}${data.term ? ` · ${data.term.name}` : ""}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {data.terms?.length ? (
@@ -175,10 +176,13 @@ export function ReportSummaries() {
         }
       />
 
+      {termId ? <ScaleComparison termId={termId} /> : null}
+
       <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
           Performance distribution by grade
         </h2>
+        <BandChart bands={data.bands} rows={data.by_grade} />
         <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
           <table className="w-full text-sm min-w-[720px]">
             <thead>
@@ -268,6 +272,7 @@ export function ReportSummaries() {
         <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
           Overall class performance
         </h2>
+        <AverageChart rows={data.classes.map((c) => ({ label: c.label, average: c.average }))} />
         <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
           <table className="w-full text-sm">
             <thead>
@@ -348,6 +353,7 @@ export function ReportSummaries() {
             </SelectContent>
           </Select>
         </div>
+        <SubjectChart rows={subjectRows.map((s) => ({ name: s.name, performance: s.performance }))} />
         {(subjectFocus.weakest || subjectFocus.strongest) && (
           <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
             {subjectFocus.weakest

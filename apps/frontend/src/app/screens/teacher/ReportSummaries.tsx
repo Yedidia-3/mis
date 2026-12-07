@@ -2,6 +2,7 @@ import { BookOpen, FileSpreadsheet, FileText, Loader2, Send } from "lucide-react
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, BASE_URL } from "../../../lib/api";
+import { AverageChart, BandChart, ScaleComparison, SubjectChart } from "../../components/analytics-charts";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../components/academic";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -48,6 +49,7 @@ interface Data {
   academic_year: { id: number; name: string } | null;
   term: { id: number; name: string } | null;
   bands: Band[];
+  terms?: { id: number; name: string; status: string }[];
   lessons: Lesson[];
   class_teacher_classes: ClassTeacherClass[];
   subject_performance?: {
@@ -64,12 +66,16 @@ export function TeacherReportSummaries() {
   const [answer, setAnswer] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [focusClass, setFocusClass] = useState("all");
+  const [termId, setTermId] = useState("");
   const [downloading, setDownloading] = useState<"pdf" | "xlsx" | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (nextTerm?: string) => {
     setError(null);
     try {
-      setData(await api.get<Data>("/api/v1/academics/summaries/mine"));
+      const q = nextTerm ? `?term_id=${nextTerm}` : "";
+      const res = await api.get<Data>(`/api/v1/academics/summaries/mine${q}`);
+      setData(res);
+      if (res.term) setTermId(String(res.term.id));
     } catch (e: any) {
       setError(e?.message ?? "Could not load your analytics");
     }
@@ -80,7 +86,10 @@ export function TeacherReportSummaries() {
     if (question.trim().length < 3) return;
     setAsking(true);
     try {
-      const res = await api.post<{ answer: string }>("/api/v1/academics/summaries/ask", { question: question.trim() });
+      const res = await api.post<{ answer: string }>("/api/v1/academics/summaries/ask", {
+        question: question.trim(),
+        ...(termId ? { term_id: Number(termId) } : {}),
+      });
       setAnswer(res.answer);
     } catch (e: any) {
       toast.error(e?.message ?? "Could not answer");
@@ -92,8 +101,10 @@ export function TeacherReportSummaries() {
   const download = async (format: "pdf" | "xlsx") => {
     setDownloading(format);
     try {
+      const q = new URLSearchParams({ format });
+      if (termId) q.set("term_id", termId);
       await downloadSummary(
-        `/academics/summaries/mine/export?format=${format}`,
+        `/academics/summaries/mine/export?${q}`,
         `Jericho-my-analytics.${format}`,
       );
       toast.success(format === "pdf" ? "PDF download started" : "Excel download started");
@@ -104,7 +115,7 @@ export function TeacherReportSummaries() {
     }
   };
 
-  if (error) return <div className="space-y-6"><PageHeader title="Analytics" /><ErrorState message={error} onRetry={load} /></div>;
+  if (error) return <div className="space-y-6"><PageHeader title="Analytics" /><ErrorState message={error} onRetry={() => load(termId)} /></div>;
   if (!data) return <Loading />;
 
   const classTeacher = focusClass === "all"
@@ -117,11 +128,24 @@ export function TeacherReportSummaries() {
       <PageHeader
         title="Analytics"
         subtitle={data.term
-          ? `Mid-term analytics for the lessons you record · ${data.term.name}`
-          : "Mid-term analytics for the lessons you record"}
+          ? `Charts for the courses you teach · ${data.term.name}`
+          : "Charts for the courses you teach"}
         actions={
-          canDownload ? (
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {data.terms?.length ? (
+              <Select value={termId} onValueChange={(v) => { setTermId(v); load(v); }}>
+                <SelectTrigger className="w-48 bg-white" aria-label="Term"><SelectValue placeholder="Term" /></SelectTrigger>
+                <SelectContent>
+                  {data.terms.map((t) => (
+                    <SelectItem key={t.id} value={String(t.id)}>
+                      {t.name}{t.status === "active" ? " (current)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+            {canDownload && (
+            <>
               <Button variant="outline" disabled={!!downloading} onClick={() => download("pdf")}>
                 {downloading === "pdf" ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileText size={16} className="mr-1.5" />}
                 PDF
@@ -130,10 +154,13 @@ export function TeacherReportSummaries() {
                 {downloading === "xlsx" ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <FileSpreadsheet size={16} className="mr-1.5" />}
                 Excel
               </Button>
-            </div>
-          ) : undefined
+            </>
+            )}
+          </div>
         }
       />
+
+      {termId ? <ScaleComparison termId={termId} /> : null}
 
       {!data.lessons.length && !data.class_teacher_classes.length ? (
         <EmptyState icon={<BookOpen size={44} />} title="No mid-term marks for analytics yet">
@@ -197,6 +224,12 @@ export function TeacherReportSummaries() {
 
               {classTeacher && (
                 <div className="space-y-4">
+                  <AverageChart
+                    title={`${classTeacher.label} by subject`}
+                    note="Mid-term percentage for every subject in the class."
+                    rows={classTeacher.subjects.map((s) => ({ label: s.name, average: s.performance }))}
+                  />
+                  <BandChart bands={data.bands} rows={[{ grade: classTeacher.label, bands: classTeacher.bands }]} />
                   <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
                     <table className="w-full text-sm">
                       <thead>
@@ -258,6 +291,7 @@ export function TeacherReportSummaries() {
                   Your mid-term courses combined by subject, weakest to strongest.
                 </p>
               </div>
+              <SubjectChart rows={data.subject_performance!.subjects.map((s) => ({ name: s.name, performance: s.performance }))} />
               {(data.subject_performance?.weakest || data.subject_performance?.strongest) && (
                 <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
                   {data.subject_performance?.weakest

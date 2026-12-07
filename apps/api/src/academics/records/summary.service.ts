@@ -8,6 +8,7 @@ import {
   BULLETIN_ORDER, BulletinCode, canonicalSubject, midtermCopy, primaryYear,
 } from './bulletin';
 import { ensureBulletinSubjects } from './bulletin-setup';
+import { buildPerformanceCompare, COMPARE_SCALES } from './performance-compare';
 import { bandOf } from './school-band';
 
 const SUPERVISORS = ['dean', 'principal', 'super_admin'];
@@ -52,7 +53,7 @@ export class SummaryService {
     const ctx = await this.context(termId);
     if (!ctx) {
       return {
-        academic_year: null, term: null, lessons: [], class_teacher_classes: [],
+        academic_year: null, term: null, terms: [], lessons: [], class_teacher_classes: [],
         subject_performance: { subjects: [], weakest: null, strongest: null },
       };
     }
@@ -106,11 +107,24 @@ export class SummaryService {
     return {
       academic_year: ctx.year,
       term: ctx.term,
+      terms: ctx.terms,
       bands: PERFORMANCE_BANDS,
       lessons,
       class_teacher_classes: classTeacherClasses,
       subject_performance: this.packTeacherSubjects(lessons),
     };
+  }
+
+  /** Quiz, homework, exam, mid-term, and final exam, scoped to what this person teaches. */
+  async compare(user: User, termId?: number, classId?: number) {
+    if (user.role !== 'teacher' && !SUPERVISORS.includes(user.role)) {
+      throw new ForbiddenException('Analytics are for teachers and the dean');
+    }
+    const ctx = await this.context(termId);
+    if (!ctx) {
+      return { academic_year: null, term: null, terms: [], scope: 'teacher' as const, scales: COMPARE_SCALES, classes: [] };
+    }
+    return buildPerformanceCompare(this.db, user, ctx, classId);
   }
 
   async classSummary(user: User, classId: number, termId?: number) {
