@@ -169,6 +169,7 @@ export async function buildAcademicInsights(
   db: DataSource,
   user: User,
   opts: { termId?: number; level?: string; classId?: number },
+  bundle?: { marks: InsightMark[]; termId: number | null },
 ) {
   const supervisor = SUPERVISORS.includes(user.role);
   if (!supervisor && user.role !== 'teacher') {
@@ -262,7 +263,7 @@ export async function buildAcademicInsights(
   const limited = !supervisor && filtered.some((cls) => cls.teacher_id !== user.id);
   const presentLevels = new Set(visible.map((cls) => cls.level));
 
-  const analysis = await loadMarks(db, user, {
+  const loaded = await loadMarks(db, user, {
     supervisor,
     classes: filtered,
     assignments,
@@ -275,6 +276,10 @@ export async function buildAcademicInsights(
       marks: [],
     },
   });
+  if (bundle) {
+    bundle.marks = loaded.marks;
+    bundle.termId = term?.id ?? null;
+  }
 
   return {
     academic_year: { id: year.id, name: year.name },
@@ -290,7 +295,7 @@ export async function buildAcademicInsights(
       classes: visible.map((cls) => ({ id: cls.id, label: cls.label, level: cls.level })),
     },
     filters: { level: level ?? 'all', class_id: chosen?.id ?? null },
-    ...analysis,
+    ...loaded.analysis,
   };
 }
 
@@ -304,9 +309,9 @@ async function loadMarks(
     termIds: number[];
     input: AnalyseInput;
   },
-): Promise<Analysis> {
+): Promise<{ analysis: Analysis; marks: InsightMark[] }> {
   const { classes, termIds } = args;
-  if (!classes.length || !termIds.length) return analyseMarks(args.input);
+  if (!classes.length || !termIds.length) return { analysis: analyseMarks(args.input), marks: [] };
   const classIds = classes.map((cls) => cls.id);
   const levelIds = [...new Set(classes.map((cls) => cls.p_level_id))];
   const subjectRows: { id: number; code: string; name: string; report_max: unknown; p_level_id: number }[] = await db.query(
@@ -428,5 +433,5 @@ async function loadMarks(
   }
 
   const marks = [...buckets.values()].map(toMark).filter((mark): mark is InsightMark => mark != null);
-  return analyseMarks({ ...args.input, marks });
+  return { analysis: analyseMarks({ ...args.input, marks }), marks };
 }

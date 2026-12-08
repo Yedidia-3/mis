@@ -17,7 +17,9 @@ import {
   readQuestion,
   scaleAverages,
 } from './mbaza-guard';
+import { answerTranscriptQuery, planTranscriptQuery } from './mbaza-query';
 import { buildAcademicInsights } from './academic-insights';
+import { courseStandings, rankTermPupils } from './academic-analytics';
 import { buildPerformanceCompare, COMPARE_SCALES } from './performance-compare';
 import { bandOf } from './school-band';
 
@@ -227,6 +229,17 @@ export class SummaryService {
 
     const read = readQuestion(question ?? '');
     if ('greeting' in read) return { answer: read.greeting, ...meta };
+    const plan = planTranscriptQuery(question ?? '');
+    if (plan) {
+      const ranked = plan.limit == null
+        ? await this.bestPerformerAnswer(user, termId)
+        : await this.answerQuery(user, termId, plan);
+      if ('reading' in read && read.reading.declined.length) {
+        const note = answerReading({ ...read.reading, interests: [], summary: false }, brief, null);
+        return { answer: `${note}\n\n${ranked}`, ...meta };
+      }
+      return { answer: ranked, ...meta };
+    }
     if ('refusal' in read) return { answer: read.refusal, ...meta };
     const best = read.reading.interests.includes('best_performer')
       ? await this.bestPerformerAnswer(user, termId)
@@ -235,6 +248,48 @@ export class SummaryService {
       ? await this.mostImprovedAnswer(user, termId)
       : null;
     return { answer: answerReading(read.reading, brief, best, improved), ...meta };
+  }
+
+  /** Rank, count, and filters come from the sentence. Names and figures come from the marks query. */
+  private async answerQuery(user: User, termId: number | undefined, plan: ReturnType<typeof planTranscriptQuery>) {
+    if (!plan) return 'Ask who is first, who is last, or how many pupils you want.';
+    const bundle: { marks: import('./academic-analytics').InsightMark[]; termId: number | null } = { marks: [], termId: null };
+    const insights = await buildAcademicInsights(this.db, user, { termId }, bundle);
+    const pupils = rankTermPupils(bundle.marks, bundle.termId ?? -1).map((pupil) => ({
+      name: pupil.name,
+      classLabel: pupil.class_label,
+      level: pupil.level,
+      percent: pupil.percent,
+    }));
+    const courses = courseStandings(bundle.marks, bundle.termId ?? -1).map((course) => ({
+      name: course.name,
+      pupils: course.pupils.map((pupil) => ({
+        name: pupil.name,
+        classLabel: pupil.classLabel,
+        level: pupil.level,
+        percent: pupil.percent,
+      })),
+    }));
+    const grouped = new Map<string, { learners: number; total: number }>();
+    for (const pupil of pupils) {
+      const row = grouped.get(pupil.classLabel) ?? { learners: 0, total: 0 };
+      row.learners += 1;
+      row.total += pupil.percent;
+      grouped.set(pupil.classLabel, row);
+    }
+    return answerTranscriptQuery(plan, {
+      scope: insights.scope,
+      term: insights.term?.name ?? '',
+      limited: insights.limited,
+      pupils,
+      courses,
+      classes: [...grouped].map(([label, row]) => ({
+        label,
+        learners: row.learners,
+        average: Math.round((row.total / row.learners) * 10) / 10,
+      })),
+      classLabels: insights.options.classes.map((cls) => cls.label),
+    });
   }
 
   /** Compared with the previous term, from the caller's own transcripts. */

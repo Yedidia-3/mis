@@ -361,7 +361,7 @@ interface CourseGroup {
   name: string;
   average: number | null;
   basis: StandingBasis | 'mixed';
-  pupils: { id: number; classId: number; classLabel: string; level: string; percent: number }[];
+  pupils: { id: number; name: string; classId: number; classLabel: string; level: string; percent: number }[];
 }
 
 function courseGroups(marks: InsightMark[], termId: number): Map<string, CourseGroup> {
@@ -396,6 +396,7 @@ function courseGroups(marks: InsightMark[], termId: number): Map<string, CourseG
       possible += room;
       pupils.push({
         id,
+        name: used[0].pupilName,
         classId: used[0].classId,
         classLabel: used[0].classLabel,
         level: used[0].level,
@@ -411,6 +412,27 @@ function courseGroups(marks: InsightMark[], termId: number): Map<string, CourseG
     });
   }
   return out;
+}
+
+export interface CourseStanding {
+  key: string;
+  name: string;
+  pupils: { id: number; name: string; classLabel: string; level: string; percent: number }[];
+}
+
+/** One percentage per pupil in each subject, from the marks already loaded for this account. */
+export function courseStandings(marks: InsightMark[], termId: number): CourseStanding[] {
+  return [...courseGroups(marks, termId).values()].map((course) => ({
+    key: course.key,
+    name: course.name,
+    pupils: course.pupils.map((pupil) => ({
+      id: pupil.id,
+      name: pupil.name,
+      classLabel: pupil.classLabel,
+      level: pupil.level,
+      percent: pupil.percent,
+    })),
+  }));
 }
 
 function emptyPass(): PassPicture {
@@ -451,7 +473,7 @@ export function rankPupils(pupils: Omit<RankedPupil, 'rank'>[]): RankedPupil[] {
   });
 }
 
-function pupilRows(marks: InsightMark[], termId: number): RankedPupil[] {
+export function rankTermPupils(marks: InsightMark[], termId: number): RankedPupil[] {
   const grouped = new Map<number, InsightMark[]>();
   for (const mark of marks) {
     if (mark.termId !== termId || !(mark.standingPossible > 0)) continue;
@@ -961,7 +983,7 @@ export function emptyAnalysis(focus = 'This view', termName = 'this term'): Anal
 export function analyseMarks(input: AnalyseInput): Analysis {
   const selected = input.terms.find((term) => term.id === input.selectedTermId) ?? input.terms[0];
   if (!selected) return emptyAnalysis(input.focus);
-  const ranked = pupilRows(input.marks, selected.id);
+  const ranked = rankTermPupils(input.marks, selected.id);
   const average = mean(ranked.map((pupil) => pupil.percent));
   const basis = majorityBasis(ranked);
   const courses = coursePoints(input.marks, selected.id, average);
@@ -972,7 +994,7 @@ export function analyseMarks(input: AnalyseInput): Analysis {
   const previous = input.terms
     .filter((term) => term.sequence < selected.sequence)
     .sort((a, b) => b.sequence - a.sequence)[0] ?? null;
-  const previousPupils = previous ? pupilRows(input.marks, previous.id) : [];
+  const previousPupils = previous ? rankTermPupils(input.marks, previous.id) : [];
   const pairs = previous ? pairPupils(ranked, previousPupils) : [];
   const previousAverage = pairs.length ? mean(pairs.map((pair) => pair.previous)) : null;
   const pairedNow = pairs.length ? mean(pairs.map((pair) => pair.current)) : null;
@@ -1033,7 +1055,7 @@ export function analyseMarks(input: AnalyseInput): Analysis {
     .filter((term) => term.sequence <= selected.sequence)
     .sort((a, b) => a.sequence - b.sequence)
     .map((term) => {
-      const pupils = pupilRows(input.marks, term.id);
+      const pupils = rankTermPupils(input.marks, term.id);
       const termAverage = mean(pupils.map((pupil) => pupil.percent));
       return termAverage == null ? null : { name: term.name, average: termAverage, learners: pupils.length };
     })
