@@ -245,31 +245,75 @@ const PRINT_COLORS = {
   cover: "#D97706",
 };
 
-function coloredMessage(text: string) {
-  const parts = text.split(/(not yet paid|RWF [\d,]+(?:\.\d+)?)/g);
-  return parts.map((part, index) => {
-    if (part === "not yet paid") return <span key={index} style={{ color: "var(--danger-red)", fontWeight: 700 }}>{part}</span>;
-    if (part.startsWith("RWF ")) return <span key={index} style={{ color: "var(--maroon)", fontWeight: 700 }}>{part}</span>;
-    return <span key={index}>{part}</span>;
-  });
+const RECORD_TOKENS = [
+  "[Payment Services]",
+  "[Student Name]",
+  "[Class]",
+  "[Service]",
+  "[Months Due]",
+  "[Amount Due]",
+  "[Expiry Date]",
+  "[Today's Date]",
+] as const;
+
+function recordValues(student: StudentReminder): Record<string, string> {
+  const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return {
+    "[Payment Services]": servicesText(student),
+    "[Student Name]": student.name === "—" ? "" : student.name,
+    "[Class]": student.className,
+    "[Service]": servicesText(student),
+    "[Months Due]": monthsText(student),
+    "[Amount Due]": amountText(student),
+    "[Expiry Date]": expiryText(student),
+    "[Today's Date]": today,
+  };
 }
 
-function colorPrintText(text: string): string {
-  return escapeHtml(text)
+/** The filled-in records — name, class, service, months, amount, date — print in bold. */
+function boldRecord(value: string): string {
+  const marked = escapeHtml(value)
     .replace(/not yet paid/g, `<span class="unpaid">not yet paid</span>`)
-    .replace(/RWF [\d,]+(?:\.\d+)?/g, (amount) => `<span class="amount">${amount}</span>`)
-    .replace(/\n/g, "<br/>");
+    .replace(/RWF [\d,]+(?:\.\d+)?/g, (amount) => `<span class="amount">${amount}</span>`);
+  return `<strong class="rec">${marked}</strong>`;
+}
+
+function fillTemplateHtml(tpl: string, student: StudentReminder): string {
+  const values = recordValues(student);
+  let html = escapeHtml(tpl);
+  for (const token of RECORD_TOKENS) html = html.split(token).join(boldRecord(values[token] ?? ""));
+  return html.replace(/\n/g, "<br/>");
+}
+
+function RecordValue({ value }: { value: string }) {
+  const parts = value.split(/(not yet paid|RWF [\d,]+(?:\.\d+)?)/g);
+  return (
+    <strong>
+      {parts.map((part, index) => {
+        if (part === "not yet paid") return <span key={index} style={{ color: "var(--danger-red)" }}>{part}</span>;
+        if (part.startsWith("RWF ")) return <span key={index} style={{ color: "var(--maroon)" }}>{part}</span>;
+        return <span key={index}>{part}</span>;
+      })}
+    </strong>
+  );
+}
+
+function previewBody(template: string, student: StudentReminder) {
+  const values = recordValues(student);
+  const parts = template.split(/(\[Payment Services\]|\[Student Name\]|\[Class\]|\[Service\]|\[Months Due\]|\[Amount Due\]|\[Expiry Date\]|\[Today's Date\])/g);
+  return parts.map((part, index) => (
+    part in values ? <RecordValue key={index} value={values[part]} /> : <span key={index}>{part}</span>
+  ));
 }
 
 function dueLinesHtml(student: StudentReminder): string {
   const lines = student.services.map((service) => {
     const bits = [
-      `<strong>${escapeHtml(serviceLabel(service))}</strong>`,
-      service.months ? escapeHtml(service.months) : "",
-      service.amount != null ? `<span class="amount">${escapeHtml(rwf(service.amount))}</span>` : "",
+      boldRecord(serviceLabel(service)),
+      service.months ? boldRecord(service.months) : "",
+      service.amount != null ? boldRecord(rwf(service.amount)) : "",
     ].filter(Boolean);
-    const unpaid = service.expiry.includes("not yet paid");
-    const status = `<span class="${unpaid ? "unpaid" : "cover"}">${escapeHtml(service.expiry)}</span>`;
+    const status = boldRecord(service.expiry);
     return `<div class="due-line">${bits.join(" · ")} · ${status}</div>`;
   });
   const total = amountText(student);
@@ -277,6 +321,79 @@ function dueLinesHtml(student: StudentReminder): string {
     lines.push(`<div class="total">Total <span class="amount">${escapeHtml(total)}</span></div>`);
   }
   return lines.join("");
+}
+
+interface ClassListGroup {
+  className: string;
+  levelName: string;
+  pupils: StudentReminder[];
+}
+
+function classGroups(pupils: StudentReminder[]): ClassListGroup[] {
+  const map = new Map<string, StudentReminder[]>();
+  for (const pupil of pupils) {
+    const name = pupil.className && pupil.className !== "—" ? pupil.className : "No class";
+    if (!map.has(name)) map.set(name, []);
+    map.get(name)!.push(pupil);
+  }
+  return [...map.entries()]
+    .sort((a, b) => byLabel(a[0], b[0]))
+    .map(([className, group]) => ({
+      className,
+      levelName: group[0]?.levelName ?? "",
+      pupils: [...group].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
+    }));
+}
+
+function classListPage(group: ClassListGroup, today: string): string {
+  const due = group.pupils.reduce((sum, pupil) => sum + studentDue(pupil), 0);
+  const rows = group.pupils.map((pupil, index) => `
+    <tr>
+      <td>${index + 1}</td>
+      <td>${boldRecord(pupil.name)}</td>
+      <td>${boldRecord(servicesText(pupil))}</td>
+      <td>${boldRecord(pupil.services.map((service) => service.months || serviceLabel(service)).join("; "))}</td>
+      <td>${boldRecord(amountText(pupil) || "—")}</td>
+      <td>${boldRecord(expiryText(pupil).replaceAll("not yet paid", "Not paid"))}</td>
+    </tr>`).join("");
+  return `
+    <section class="list-page">
+      <div class="head">JERICHO SCHOOL <span class="sub">— Class list</span></div>
+      <h2>${escapeHtml(group.className)}</h2>
+      <p class="meta">${escapeHtml(today)} · ${boldRecord(String(group.pupils.length))} pupil${group.pupils.length === 1 ? "" : "s"} · ${boldRecord(rwf(due))} due</p>
+      <table>
+        <thead>
+          <tr><th>#</th><th>Student</th><th>Service</th><th>Months</th><th>Amount due</th><th>Cover</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p class="note">Hand this list to ${escapeHtml(group.className)}. Each bold name has a communiqué. Give that communiqué to the pupil named here.</p>
+    </section>`;
+}
+
+const PRINT_BASE = `
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: Arial, Helvetica, sans-serif; color: ${PRINT_COLORS.ink}; margin: 0; }
+  .head { color: ${PRINT_COLORS.maroon}; font-weight: 800; }
+  .sub { color: ${PRINT_COLORS.navy}; font-weight: 600; }
+  .due, .due-line { font-weight: 700; }
+  .rule { background: ${PRINT_COLORS.gold}; }
+  .unpaid { color: ${PRINT_COLORS.unpaid}; font-weight: 800; }
+  .cover { color: ${PRINT_COLORS.cover}; font-weight: 800; }
+  .amount, .total { color: ${PRINT_COLORS.maroon}; font-weight: 800; }
+  .rec { font-weight: 800; }
+`;
+
+function openPrintDocument(title: string, body: string, css: string): boolean {
+  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(title)}</title>
+    <style>${PRINT_BASE}${css}</style></head><body>${body}</body></html>`;
+  const w = window.open("", "_blank", "width=900,height=900");
+  if (!w) return false;
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => { w.print(); }, 300);
+  return true;
 }
 
 export function CommuniqueGenerator() {
@@ -357,7 +474,6 @@ export function CommuniqueGenerator() {
 
   const selectedStudents = students.filter((student) => selected.has(student.key));
   const selectedCount = selectedStudents.length;
-  const previewStudent = selectedStudents[0] ?? students[0];
 
   const insertToken = (token: string) => {
     const ta = textareaRef.current;
@@ -374,32 +490,29 @@ export function CommuniqueGenerator() {
     });
   };
 
+  const listPupils = visible.filter((student) => selected.has(student.key));
+  const lists = classGroups(listPupils);
+
   const handlePrint = () => {
-    if (selectedCount === 0) { toast.error("Select at least one student"); return; }
+    if (listPupils.length === 0) { toast.error("Select at least one student in this list"); return; }
 
     const per = Math.max(1, +perPage);
     const single = per === 1;
-
     const pages: StudentReminder[][] = [];
-    for (let i = 0; i < selectedStudents.length; i += per) {
-      pages.push(selectedStudents.slice(i, i + per));
-    }
+    for (let i = 0; i < listPupils.length; i += per) pages.push(listPupils.slice(i, i + per));
 
     const slipHtml = (student: StudentReminder) => `
       <div class="slip">
         <div class="head">JERICHO SCHOOL <span class="sub">— Payment Reminder</span></div>
         <div class="due">${dueLinesHtml(student)}</div>
         <div class="rule"></div>
-        <div class="body">${colorPrintText(fillTemplate(template, student))}</div>
+        <div class="body">${fillTemplateHtml(template, student)}</div>
       </div>`;
 
     const pagesHtml = pages.map(group =>
       `<div class="page">${group.map(slipHtml).join('<div class="cut"></div>')}</div>`
     ).join("");
 
-    // Single-per-page = big formal letter; multi-per-page = compact cut-out slips.
-    // Colours are written out in full: this window does not load the app theme,
-    // and the browser must be told to keep them on paper.
     const css = single
       ? `
         .page { page-break-after: always; padding: 56px 64px; }
@@ -421,32 +534,39 @@ export function CommuniqueGenerator() {
         .body { font-size:12.5px; line-height:1.45; margin-top:8px; }
         .cut { border-top:1px dashed #B0B0B0; margin:6px 0; }`;
 
-    const html = `<!doctype html><html><head><meta charset="utf-8"/><title>Communiqués</title>
-      <style>
-        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        body { font-family: Arial, Helvetica, sans-serif; color: ${PRINT_COLORS.ink}; margin: 0; }
-        .head { color: ${PRINT_COLORS.maroon}; font-weight: 800; }
-        .sub { color: ${PRINT_COLORS.navy}; font-weight: 600; }
-        .due, .due-line { font-weight: 700; }
-        .rule { background: ${PRINT_COLORS.gold}; }
-        .unpaid { color: ${PRINT_COLORS.unpaid}; font-weight: 700; }
-        .cover { color: ${PRINT_COLORS.cover}; font-weight: 700; }
-        .amount, .total { color: ${PRINT_COLORS.maroon}; font-weight: 800; }
-        ${css}
-      </style></head><body>${pagesHtml}</body></html>`;
+    if (!openPrintDocument("Communiqués", pagesHtml, css)) {
+      toast.error("Pop-up blocked — allow pop-ups to print");
+      return;
+    }
+    toast.success(`${listPupils.length} communiqué(s) prepared — ${pages.length} page${pages.length !== 1 ? "s" : ""}`);
+  };
 
-    const w = window.open("", "_blank", "width=800,height=900");
-    if (!w) { toast.error("Pop-up blocked — allow pop-ups to print"); return; }
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    setTimeout(() => { w.print(); }, 300);
-    toast.success(`${selectedCount} communiqué(s) prepared — ${pages.length} page${pages.length !== 1 ? 's' : ''}`);
+  const handlePrintLists = () => {
+    if (lists.length === 0) { toast.error("Select at least one student in this list"); return; }
+    const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    const body = lists.map((group) => classListPage(group, today)).join("");
+    const css = `
+      .list-page { page-break-after: always; padding: 28px 32px; }
+      .list-page:last-child { page-break-after: auto; }
+      .head { font-size: 22px; text-align: center; }
+      .sub { font-size: 13px; }
+      h2 { margin: 8px 0 0; text-align: center; color: ${PRINT_COLORS.navy}; font-size: 20px; }
+      .meta { text-align: center; font-size: 13px; margin: 6px 0 14px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { background: ${PRINT_COLORS.navy}; color: #fff; text-align: left; padding: 7px 8px; font-size: 12px; }
+      td { border-bottom: 1px solid #E4E4E4; padding: 7px 8px; font-size: 12.5px; vertical-align: top; }
+      .note { margin-top: 14px; font-size: 12.5px; }
+    `;
+    if (!openPrintDocument("Class lists", body, css)) {
+      toast.error("Pop-up blocked — allow pop-ups to print");
+      return;
+    }
+    toast.success(`${lists.length} class list${lists.length === 1 ? "" : "s"} prepared`);
   };
 
   const handleDownload = () => {
-    if (selectedCount === 0) { toast.error("Select at least one student"); return; }
-    const text = selectedStudents.map((student) =>
+    if (listPupils.length === 0) { toast.error("Select at least one student in this list"); return; }
+    const text = listPupils.map((student) =>
       dueSummaryStudent(student) + "\n\n" + fillTemplate(template, student) + "\n\n" + "—".repeat(40) + "\n\n"
     ).join("");
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
@@ -456,7 +576,7 @@ export function CommuniqueGenerator() {
     a.download = `communiques-${new Date().toISOString().split("T")[0]}.txt`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success(`${selectedCount} communiqué(s) downloaded`);
+    toast.success(`${listPupils.length} communiqué(s) downloaded`);
   };
 
   return (
@@ -464,7 +584,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Each pupil is listed once, with every service they still owe: Breakfast, Lunch, Transport. A month that is ticked is paid, so that pupil is left off this list for that month. Filter by level or class to check one class. A month left closed is not charged.
+          Each pupil is listed once, with every service they still owe. A ticked month stays off this list. Choose a P-level and a class, then print that class list and send it with the communiqués. The pupil's name, class, service, months, and amount print in bold.
         </p>
       </div>
 
@@ -543,10 +663,16 @@ export function CommuniqueGenerator() {
                     </p>
                   </div>
                 </div>
-                <Button onClick={() => setCurrentStep("compose")} disabled={selectedCount === 0}
-                  className="h-11 w-full sm:w-auto" style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
-                  <CheckSquare size={16} className="mr-2" /> Continue to Write Message
-                </Button>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Button variant="outline" onClick={handlePrintLists} disabled={listPupils.length === 0}
+                    className="h-11 w-full sm:w-auto" style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
+                    <Printer size={16} className="mr-2" /> Print class list
+                  </Button>
+                  <Button onClick={() => setCurrentStep("compose")} disabled={selectedCount === 0}
+                    className="h-11 w-full sm:w-auto" style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
+                    <CheckSquare size={16} className="mr-2" /> Continue to Write Message
+                  </Button>
+                </div>
               </div>
             )}
             {loading ? (
@@ -674,9 +800,9 @@ export function CommuniqueGenerator() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>Live Preview</CardTitle>
-                {previewStudent && (
+                {listPupils[0] && (
                   <span className="text-xs" style={{ color: "var(--mid-gray)" }}>
-                    Showing: <strong style={{ color: "var(--dark-gray)" }}>{previewStudent.name}</strong>
+                    Showing: <strong style={{ color: "var(--dark-gray)" }}>{listPupils[0].name}</strong>
                   </span>
                 )}
               </div>
@@ -689,37 +815,113 @@ export function CommuniqueGenerator() {
                   <div className="text-sm" style={{ color: "var(--navy-blue)" }}>Payment Reminder</div>
                 </div>
                 <div className="h-1 my-4" style={{ backgroundColor: "var(--gold)" }} />
-                {previewStudent && (
-                  <div className="text-sm font-semibold mb-3 space-y-1" style={{ color: "var(--dark-gray)" }}>
-                    {previewStudent.services.map((service) => (
+                {listPupils[0] && (
+                  <div className="text-sm mb-3 space-y-1" style={{ color: "var(--dark-gray)" }}>
+                    {listPupils[0].services.map((service) => (
                       <div key={service.name}>
-                        <strong>{serviceLabel(service)}</strong>
-                        {service.months ? ` · ${service.months}` : ""}
-                        {service.amount != null && <> · <span style={{ color: "var(--maroon)" }}>{rwf(service.amount)}</span></>}
+                        <RecordValue value={serviceLabel(service)} />
+                        {service.months ? <> · <RecordValue value={service.months} /></> : null}
+                        {service.amount != null && <> · <RecordValue value={rwf(service.amount)} /></>}
                         {" · "}
-                        <span style={{ color: service.expiry.includes("not yet paid") ? "var(--danger-red)" : "var(--warning-amber)" }}>
-                          {service.expiry}
-                        </span>
+                        <RecordValue value={service.expiry === "not yet paid" ? "Not paid" : service.expiry} />
                       </div>
                     ))}
-                    {previewStudent.services.length > 1 && amountText(previewStudent) && (
-                      <div style={{ color: "var(--maroon)" }}>Total {amountText(previewStudent)}</div>
+                    {listPupils[0].services.length > 1 && amountText(listPupils[0]) && (
+                      <div><RecordValue value={`Total ${amountText(listPupils[0])}`} /></div>
                     )}
                   </div>
                 )}
                 <p className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: "var(--dark-gray)" }}>
-                  {previewStudent ? coloredMessage(fillTemplate(template, previewStudent)) : "Select students to preview."}
+                  {listPupils[0] ? previewBody(template, listPupils[0]) : "Select students to preview."}
                 </p>
               </div>
 
               <div className="mt-4 p-3 rounded-lg" style={{ backgroundColor: "#F0FDF4" }}>
                 <p className="text-sm" style={{ color: "var(--success-green)" }}>
-                  This message will be generated for <strong>{selectedCount}</strong> student{selectedCount !== 1 ? 's' : ''}
-                  {selectedCount > 0 && (
-                    <> — <strong>{Math.ceil(selectedCount / Math.max(1, +perPage))}</strong> page{Math.ceil(selectedCount / Math.max(1, +perPage)) !== 1 ? 's' : ''} at {perPage} per page.</>
+                  This message will be generated for <strong>{listPupils.length}</strong> student{listPupils.length !== 1 ? "s" : ""} in this list
+                  {listPupils.length > 0 && (
+                    <> — <strong>{Math.ceil(listPupils.length / Math.max(1, +perPage))}</strong> page{Math.ceil(listPupils.length / Math.max(1, +perPage)) !== 1 ? "s" : ""} at {perPage} per page.</>
                   )}
+                  {narrowed && selectedCount !== listPupils.length ? ` ${selectedCount} stay selected in the other classes.` : ""}
                 </p>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-2" style={{ borderColor: "var(--border)" }}>
+            <CardHeader>
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <CardTitle>Class lists</CardTitle>
+                  <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
+                    One sheet per class. Send it with the communiqués so the class knows who to give them to.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Select value={levels.includes(levelFilter) ? levelFilter : "all"} onValueChange={chooseLevel}>
+                    <SelectTrigger className="w-full sm:w-40 h-10 bg-white" aria-label="P-level"><SelectValue placeholder="P-level" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All levels</SelectItem>
+                      {levels.map((level) => <SelectItem key={level} value={level}>{level}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={classes.includes(classFilter) ? classFilter : "all"} onValueChange={setClassFilter}>
+                    <SelectTrigger className="w-full sm:w-40 h-10 bg-white" aria-label="Class"><SelectValue placeholder="Class" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All classes</SelectItem>
+                      {classes.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Button variant="outline" onClick={handlePrintLists} disabled={lists.length === 0} className="h-10"
+                    style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
+                    <Printer size={16} className="mr-2" /> Print {lists.length === 1 ? lists[0].className : "class lists"}
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              {lists.length === 0 ? (
+                <p className="text-sm" style={{ color: "var(--mid-gray)" }}>
+                  No selected pupil in this level or class. Choose another class, or go back and tick the pupils.
+                </p>
+              ) : lists.map((group) => (
+                <div key={group.className}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                    <h3 className="text-base font-semibold" style={{ color: "var(--navy-blue)" }}>{group.className}</h3>
+                    <p className="text-sm" style={{ color: "var(--mid-gray)" }}>
+                      <strong style={{ color: "var(--dark-gray)" }}>{group.pupils.length}</strong> pupil{group.pupils.length === 1 ? "" : "s"}
+                      {" · "}
+                      <strong style={{ color: "var(--maroon)" }}>{rwf(group.pupils.reduce((sum, pupil) => sum + studentDue(pupil), 0))}</strong> due
+                    </p>
+                  </div>
+                  <div className="border rounded-lg overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+                    <Table>
+                      <TableHeader style={{ backgroundColor: "var(--navy-blue)" }}>
+                        <TableRow>
+                          <TableHead className="text-white w-12">#</TableHead>
+                          <TableHead className="text-white">Student</TableHead>
+                          <TableHead className="text-white">Service</TableHead>
+                          <TableHead className="text-white">Months</TableHead>
+                          <TableHead className="text-white">Amount due</TableHead>
+                          <TableHead className="text-white">Cover</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {group.pupils.map((pupil, index) => (
+                          <TableRow key={pupil.key}>
+                            <TableCell>{index + 1}</TableCell>
+                            <TableCell><RecordValue value={pupil.name} /></TableCell>
+                            <TableCell><RecordValue value={servicesText(pupil)} /></TableCell>
+                            <TableCell><RecordValue value={pupil.services.map((service) => service.months || serviceLabel(service)).join("; ")} /></TableCell>
+                            <TableCell><RecordValue value={amountText(pupil) || "—"} /></TableCell>
+                            <TableCell><RecordValue value={expiryText(pupil).replaceAll("not yet paid", "Not paid")} /></TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              ))}
             </CardContent>
           </Card>
 
@@ -743,6 +945,10 @@ export function CommuniqueGenerator() {
                   </SelectContent>
                 </Select>
               </div>
+              <Button variant="outline" onClick={handlePrintLists} disabled={lists.length === 0} className="h-11"
+                style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
+                <Printer size={18} className="mr-2" /> Print class list
+              </Button>
               <Button variant="outline" onClick={handleDownload} className="h-11"
                 style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
                 <Download size={18} className="mr-2" /> Download (.txt)
