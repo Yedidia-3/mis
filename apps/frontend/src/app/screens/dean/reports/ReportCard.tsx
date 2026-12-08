@@ -75,6 +75,12 @@ const dmy = (iso?: string | null) => {
 
 const pct1 = (n: number | null | undefined) => (n === null || n === undefined ? "" : `${n.toFixed(1)}%`);
 
+/** A mark under half its maximum is underlined, as on the printed sheet. */
+export function belowHalf(value: number | null | undefined, max: number | null | undefined) {
+  if (value === null || value === undefined || max === null || max === undefined || !(max > 0)) return false;
+  return value < max / 2;
+}
+
 export function ReportCard({ card, highlightFlags = false }: { card: CardData; highlightFlags?: boolean }) {
   if (card.header.layout === "nursery" || card.header.kind === "nursery") return <NurseryCard card={card} />;
   if (card.header.layout === "term_card" || card.header.kind === "end_of_term") return <TermReportCard card={card} highlightFlags={highlightFlags} />;
@@ -104,9 +110,11 @@ function SchoolHead({ card, right }: { card: CardData; right: string }) {
 
 function TermReportCard({ card, highlightFlags }: { card: CardData; highlightFlags: boolean }) {
   const h = card.header;
-  const mark = (c: Cell | undefined) => {
+  const mark = (c: Cell | undefined, max: number | null | undefined) => {
     const flagged = highlightFlags && !!c && c.flags.length > 0;
-    return <td className={flagged ? "rc-flag" : undefined} title={flagged ? c!.flags.map((f) => f.message).join("\n") : undefined}>{fmt(c?.value)}</td>;
+    const low = belowHalf(c?.value, max);
+    const cls = [low ? "et-low" : "", flagged ? "rc-flag" : ""].filter(Boolean).join(" ");
+    return <td className={cls || undefined} title={flagged ? c!.flags.map((f) => f.message).join("\n") : undefined}>{fmt(c?.value)}</td>;
   };
   return (
     <article className="report-card term-card">
@@ -120,6 +128,11 @@ function TermReportCard({ card, highlightFlags }: { card: CardData; highlightFla
         <div>Conduct: <b>{card.conduct === null || card.conduct === undefined ? "" : fmt(card.conduct)}</b> out of {h.conduct_max ?? 40}</div>
       </div>
       <table className="et-table">
+        <colgroup>
+          <col className="et-col-name" />
+          <col span={6} className="et-col-num" />
+          <col className="et-col-rank" />
+        </colgroup>
         <thead>
           <tr>
             <th rowSpan={2}>SUBJECTS</th>
@@ -128,28 +141,33 @@ function TermReportCard({ card, highlightFlags }: { card: CardData; highlightFla
             <th rowSpan={2}>RANK</th>
           </tr>
           <tr>
-            <th>TEST</th><th>EX</th><th>TOT</th>
+            <th className="et-max">TEST</th><th className="et-max">EX</th><th className="et-max">TOT</th>
             <th>TEST</th><th>EX</th><th>TOT</th>
           </tr>
         </thead>
         <tbody>
-          {card.subjects.map((s) => (
-            <tr key={s.code}>
-              <td className="et-name">{s.name}</td>
-              <td>{fmt(s.test_max)}</td>
-              <td>{fmt(s.exam_max)}</td>
-              <td>{fmt((s.test_max ?? 0) + (s.exam_max ?? 0))}</td>
-              {mark(s.test)}
-              {mark(s.exam)}
-              <td>{fmt(s.total)}</td>
-              <td>{s.rank ?? ""}</td>
-            </tr>
-          ))}
+          {card.subjects.map((s) => {
+            const totalMax = (s.test_max ?? 0) + (s.exam_max ?? 0);
+            return (
+              <tr key={s.code}>
+                <td className="et-name" title={s.name}>{s.name}</td>
+                <td className="et-max">{fmt(s.test_max)}</td>
+                <td className="et-max">{fmt(s.exam_max)}</td>
+                <td className="et-max">{fmt(totalMax)}</td>
+                {mark(s.test, s.test_max)}
+                {mark(s.exam, s.exam_max)}
+                <td className={belowHalf(s.total, totalMax) ? "et-low" : undefined}>{fmt(s.total)}</td>
+                <td>{s.rank ?? ""}</td>
+              </tr>
+            );
+          })}
           <tr className="et-foot">
             <td>Total</td>
-            <td colSpan={2} />
-            <td>{fmt(card.max_total)}</td>
-            <td colSpan={2} />
+            <td className="et-max">{fmt(card.subjects.reduce((n, s) => n + (s.test_max ?? 0), 0))}</td>
+            <td className="et-max">{fmt(card.subjects.reduce((n, s) => n + (s.exam_max ?? 0), 0))}</td>
+            <td className="et-max">{fmt(card.max_total)}</td>
+            <td>{fmt(card.subjects.reduce((n, s) => n + (s.test?.value ?? 0), 0))}</td>
+            <td>{fmt(card.subjects.reduce((n, s) => n + (s.exam?.value ?? 0), 0))}</td>
             <td>{fmt(card.total)}</td>
             <td />
           </tr>
@@ -174,41 +192,63 @@ function TermReportCard({ card, highlightFlags }: { card: CardData; highlightFla
   );
 }
 
+function sumOf(rows: SubjectLine[], pick: (s: SubjectLine) => number | null | undefined) {
+  let total = 0;
+  let any = false;
+  for (const row of rows) {
+    const value = pick(row);
+    if (value === null || value === undefined) continue;
+    total += value;
+    any = true;
+  }
+  return any ? total : null;
+}
+
 function AnnualReportCard({ card }: { card: CardData }) {
   const h = card.header;
   const coreRows = card.subjects.filter((s) => s.core !== false);
   const otherRows = card.subjects.filter((s) => s.core === false);
-  const cell = (n: number | null | undefined) => (n === null || n === undefined ? "—" : fmt(n));
-  const block = (title: string, rows: SubjectLine[]) => (
+  const rows = card.subjects;
+  const cell = (n: number | null | undefined, max?: number | null) => {
+    if (n === null || n === undefined) return "—";
+    return <span className={belowHalf(n, max) ? "et-low" : undefined}>{fmt(n)}</span>;
+  };
+  const block = (title: string, lines: SubjectLine[]) => (
     <>
-      <tr className="et-group"><td colSpan={16}>{title}</td></tr>
-      {rows.map((s) => (
-        <tr key={s.code}>
-          <td className="et-name">{s.name}</td>
-          <td>{fmt(s.test_max)}</td>
-          <td>{fmt(s.exam_max)}</td>
-          {[0, 1, 2].map((i) => {
-            const term = s.terms?.[i];
-            return (
-              <Fragment key={i}>
-                <td>{cell(term?.test)}</td>
-                <td>{cell(term?.exam)}</td>
-                <td>{cell(term?.total)}</td>
-              </Fragment>
-            );
-          })}
-          <td>{cell(s.annual_total)}</td>
-          <td>{cell(s.annual_max)}</td>
-          <td>{pct1(s.percentage)}</td>
-          <td>—</td>
-        </tr>
-      ))}
+      <tr className="et-group"><td colSpan={17}>{title}</td></tr>
+      {lines.map((s) => {
+        const termMax = (s.test_max ?? 0) + (s.exam_max ?? 0);
+        return (
+          <tr key={s.code}>
+            <td className="et-name" title={s.name}>{s.name}</td>
+            <td className="et-max">{fmt(s.test_max)}</td>
+            <td className="et-max">{fmt(s.exam_max)}</td>
+            <td className="et-max">{fmt(termMax)}</td>
+            {[0, 1, 2].map((i) => {
+              const term = s.terms?.[i];
+              return (
+                <Fragment key={i}>
+                  <td>{cell(term?.test, s.test_max)}</td>
+                  <td>{cell(term?.exam, s.exam_max)}</td>
+                  <td>{cell(term?.total, termMax)}</td>
+                </Fragment>
+              );
+            })}
+            <td className="et-max">{fmt(s.annual_max)}</td>
+            <td>{cell(s.annual_total, s.annual_max)}</td>
+            <td className={belowHalf(s.percentage, 100) ? "et-low" : undefined}>{pct1(s.percentage)}</td>
+            <td>—</td>
+          </tr>
+        );
+      })}
     </>
   );
   const positions = card.term_positions ?? [null, null, null];
   const percents = card.term_percentages ?? [null, null, null];
   const conducts = card.conducts ?? [null, null, null];
   const notes = card.observations ?? ["", "", ""];
+  const testMax = sumOf(rows, (s) => s.test_max);
+  const examMax = sumOf(rows, (s) => s.exam_max);
   return (
     <article className="report-card annual-card">
       <SchoolHead card={card} right="" />
@@ -221,22 +261,37 @@ function AnnualReportCard({ card }: { card: CardData }) {
         <div>Option: <b>{h.option}</b></div>
       </div>
       <table className="et-table et-annual">
+        <colgroup>
+          <col className="et-col-name" />
+          <col span={16} className="et-col-num" />
+        </colgroup>
         <thead>
           <tr>
-            <th rowSpan={2}>Subjects</th>
-            <th colSpan={2}>MAX</th>
+            <th rowSpan={3}>Subjects</th>
+            <th colSpan={3}>MAX POINTS</th>
             <th colSpan={3}>1st TERM</th>
             <th colSpan={3}>2nd TERM</th>
             <th colSpan={3}>3rd TERM</th>
-            <th colSpan={3}>ANNUAL</th>
-            <th rowSpan={2}>2nd</th>
+            <th colSpan={3}>ANNUAL POINTS</th>
+            <th rowSpan={2}>2nd SITTING</th>
           </tr>
           <tr>
-            <th>TEST</th><th>EX</th>
-            <th>T</th><th>E</th><th>TOT</th>
-            <th>T</th><th>E</th><th>TOT</th>
-            <th>T</th><th>E</th><th>TOT</th>
-            <th>TOT</th><th>MAX</th><th>%</th>
+            <th rowSpan={2} className="et-max">TEST</th>
+            <th rowSpan={2} className="et-max">EX</th>
+            <th rowSpan={2} className="et-max">TOT</th>
+            <th colSpan={3}>O.P.</th>
+            <th colSpan={3}>O.P.</th>
+            <th colSpan={3}>O.P.</th>
+            <th colSpan={2}>TOT</th>
+            <th rowSpan={2}>%</th>
+          </tr>
+          <tr>
+            <th>TEST</th><th>EX</th><th>TOT</th>
+            <th>TEST</th><th>EX</th><th>TOT</th>
+            <th>TEST</th><th>EX</th><th>TOT</th>
+            <th className="et-max">MAX</th>
+            <th>O.P.</th>
+            <th>%</th>
           </tr>
         </thead>
         <tbody>
@@ -244,23 +299,47 @@ function AnnualReportCard({ card }: { card: CardData }) {
           {otherRows.length > 0 && block("Non-Examinable Subjects", otherRows)}
           <tr className="et-foot">
             <td>TOTAL</td>
-            <td colSpan={2}>{fmt(card.subjects.reduce((n, s) => n + (s.test_max ?? 0) + (s.exam_max ?? 0), 0))}</td>
+            <td className="et-max">{fmt(testMax)}</td>
+            <td className="et-max">{fmt(examMax)}</td>
+            <td className="et-max">{fmt((testMax ?? 0) + (examMax ?? 0))}</td>
             {[0, 1, 2].map((i) => (
-              <td key={i} colSpan={3}>{percents[i] === null || percents[i] === undefined ? "" : pct1(percents[i])}</td>
+              <Fragment key={i}>
+                <td>{fmt(sumOf(rows, (s) => s.terms?.[i]?.test))}</td>
+                <td>{fmt(sumOf(rows, (s) => s.terms?.[i]?.exam))}</td>
+                <td>{fmt(sumOf(rows, (s) => s.terms?.[i]?.total))}</td>
+              </Fragment>
             ))}
+            <td className="et-max">{fmt(card.max_total)}</td>
             <td>{fmt(card.total)}</td>
-            <td>{fmt(card.max_total)}</td>
-            <td>{pct1(card.percentage)}</td>
+            <td className={belowHalf(card.percentage, 100) ? "et-low" : undefined}>{pct1(card.percentage)}</td>
+            <td />
+          </tr>
+          <tr className="et-foot">
+            <td>%</td>
+            <td colSpan={3} />
+            {[0, 1, 2].map((i) => (
+              <td key={i} colSpan={3} className={belowHalf(percents[i], 100) ? "et-low" : undefined}>
+                {percents[i] === null || percents[i] === undefined ? "" : pct1(percents[i])}
+              </td>
+            ))}
+            <td colSpan={3} className={belowHalf(card.percentage, 100) ? "et-low" : undefined}>{pct1(card.percentage)}</td>
             <td />
           </tr>
           <tr className="et-foot">
             <td>Position</td>
-            <td colSpan={2} />
+            <td colSpan={3} />
             {[0, 1, 2].map((i) => (
               <td key={i} colSpan={3}>{positions[i] ? `${positions[i]} / ${card.class_size}` : ""}</td>
             ))}
-            <td colSpan={4}>{card.position ? `${card.position} / ${card.class_size}` : ""}</td>
+            <td colSpan={3}>{card.position ? `${card.position} / ${card.class_size}` : ""}</td>
+            <td />
           </tr>
+          {["Teacher's signature", "Parent's signature"].map((label) => (
+            <tr key={label} className="et-sign-row">
+              <td className="et-name">{label}</td>
+              {Array.from({ length: 16 }, (_, i) => <td key={i} />)}
+            </tr>
+          ))}
         </tbody>
       </table>
       <div className="et-annual-foot">
@@ -290,10 +369,11 @@ function AnnualReportCard({ card }: { card: CardData }) {
 
 function MidtermCard({ card, highlightFlags }: { card: CardData; highlightFlags: boolean }) {
   const h = card.header;
-  const value = (c: Cell | undefined) => {
+  const value = (c: Cell | undefined, max: number | null | undefined) => {
     const flagged = highlightFlags && !!c && c.flags.length > 0;
+    const low = belowHalf(c?.value, max);
     return (
-      <td className={`rc-v${flagged ? " rc-flag" : ""}`} title={flagged ? c!.flags.map((f) => f.message).join("\n") : undefined}>
+      <td className={`rc-v${low ? " et-low" : ""}${flagged ? " rc-flag" : ""}`} title={flagged ? c!.flags.map((f) => f.message).join("\n") : undefined}>
         {fmt(c?.value)}
       </td>
     );
@@ -344,7 +424,7 @@ function MidtermCard({ card, highlightFlags }: { card: CardData; highlightFlags:
             <tr key={s.subject_id}>
               <td className="rc-course">{s.name}</td>
               <td className="rc-max">{fmt(s.max)}</td>
-              {value(s.points)}
+              {value(s.points, s.max)}
             </tr>
           ))}
           <tr className="rc-foot">

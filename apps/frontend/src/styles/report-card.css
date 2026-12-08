@@ -28,7 +28,7 @@
 .rc-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .rc-table th, .rc-table td { border: 1px solid #000; padding: 1px 3px; height: 17px; }
 .rc-table th { font-weight: 700; text-align: center; }
-.rc-course { font-weight: 700; text-align: left; word-wrap: break-word; }
+.rc-course { font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; }
 .rc-table th.rc-course { text-align: left; vertical-align: top; }
 .rc-table thead tr + tr th { text-align: left; }
 .rc-course.rc-sub { font-weight: 400; }
@@ -88,13 +88,27 @@
 .et-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 0.1em 1em; font-size: 8.5pt; margin-bottom: 0.4em; }
 .et-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 7.5pt; }
 .et-table th, .et-table td { border: 1px solid #000; text-align: center; padding: 1px 2px; height: 16px; }
-.et-name { text-align: left !important; font-weight: 700; padding-left: 3px !important; }
+.et-table th { font-weight: 700; }
+.et-col-name { width: 32%; }
+.et-col-num { width: 9.7%; }
+.et-col-rank { width: 9.8%; }
+.et-name {
+  text-align: left !important; font-weight: 700; padding-left: 3px !important;
+  white-space: nowrap; overflow: hidden;
+}
+.et-max { font-weight: 700; }
+.et-low { text-decoration: underline; text-underline-offset: 1px; }
 .et-foot td { font-weight: 700; }
 .et-group td { text-align: left !important; font-weight: 700; background: #f3f3f3; }
 .et-sign { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 8pt; }
 .et-sign td { border: 1px solid #000; height: 28px; vertical-align: top; padding: 3px; width: 50%; }
-.et-annual { font-size: 6.4pt; }
-.et-annual th, .et-annual td { height: 13px; }
+.et-annual { font-size: 6.2pt; }
+.et-annual th, .et-annual td { height: 12px; padding: 0 1px; }
+.et-annual th { white-space: nowrap; }
+.et-annual .et-col-name { width: 14%; }
+.et-annual .et-col-num { width: 5.375%; }
+.et-annual .et-name { font-size: 6pt; }
+.et-sign-row td { height: 18px; }
 .et-annual-foot { display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; margin-top: 6px; font-size: 8pt; }
 .et-annual-foot ul { list-style: none; margin: 0.2em 0 0.6em; padding: 0; }
 .et-chosen { font-weight: 700; text-decoration: underline; }
@@ -112,6 +126,7 @@
     break-after: page; page-break-after: always; break-inside: avoid;
   }
   .print-page.portrait { page: nursery; display: block; grid-template-columns: 1fr; }
+  .print-page.wide { display: block; }
   .nursery-card { page: nursery; }
   .nu-excellent, .nu-tres, .nu-bon, .nu-assez, .nu-area td {
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
@@ -119,6 +134,6 @@
   .print-page:last-child { break-after: auto; page-break-after: auto; }
   /* The sheet itself prints at 87%. */
   .report-card { max-width: none; zoom: 0.87; }
-  .term-card, .annual-card { zoom: 0.96; }
+  .term-card, .annual-card { max-width: none; width: 100%; zoom: 1; }
   .rc-flag { background: none !important; outline: none !important; }
 }
