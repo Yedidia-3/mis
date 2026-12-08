@@ -204,6 +204,28 @@ function byLabel(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
+function compactLabel(value: string): string {
+  return value.trim().toUpperCase().replace(/\s+/g, "");
+}
+
+/** P1 matches P1A and P1B. It does not match P3, P6, or P10. */
+function classInLevel(className: string, level: string): boolean {
+  const code = compactLabel(className);
+  const want = compactLabel(level);
+  if (!want || !code || code === "—") return false;
+  if (code === want) return true;
+  if (!code.startsWith(want)) return false;
+  return !/[0-9]/.test(code.charAt(want.length));
+}
+
+function inScope(student: StudentReminder, level: string, klass: string): boolean {
+  if (klass !== "all" && compactLabel(student.className) !== compactLabel(klass)) return false;
+  if (level === "all") return true;
+  // The class printed on the letter decides. P3C and P6A stay out of a P1 job.
+  if (student.className && student.className !== "—") return classInLevel(student.className, level);
+  return compactLabel(student.levelName) === compactLabel(level);
+}
+
 function studentDue(student: StudentReminder): number {
   return student.services.reduce((sum, service) => sum + (service.amount ?? 0), 0);
 }
@@ -420,7 +442,6 @@ export function CommuniqueGenerator() {
       const list: ExpiringEnrollment[] = Array.isArray(res) ? res : res.data ?? [];
       const grouped = groupStudents(list);
       setStudents(grouped);
-      setSelected(new Set(grouped.map((student) => student.key)));
     } catch {
       toast.error('Failed to load expiring enrollments');
     } finally {
@@ -436,14 +457,17 @@ export function CommuniqueGenerator() {
     [students],
   );
   const classes = useMemo(() => {
-    const pool = levelFilter === "all" ? students : students.filter((student) => student.levelName === levelFilter);
+    const pool = students.filter((student) => inScope(student, levelFilter, "all"));
     return [...new Set(pool.map((student) => student.className).filter((name) => name && name !== "—"))].sort(byLabel);
   }, [students, levelFilter]);
-  const visible = useMemo(() => students.filter((student) => {
-    if (levelFilter !== "all" && student.levelName !== levelFilter) return false;
-    if (classFilter !== "all" && student.className !== classFilter) return false;
-    return true;
-  }), [students, levelFilter, classFilter]);
+  const visible = useMemo(
+    () => students.filter((student) => inScope(student, levelFilter, classFilter)),
+    [students, levelFilter, classFilter],
+  );
+  // The filter is the print job. Choosing P1 drops P3 and P6 from the selection.
+  useEffect(() => {
+    setSelected(new Set(students.filter((student) => inScope(student, levelFilter, classFilter)).map((student) => student.key)));
+  }, [students, levelFilter, classFilter]);
   const visibleSelected = visible.filter((student) => selected.has(student.key)).length;
   const visibleDue = visible.reduce((sum, student) => sum + studentDue(student), 0);
   const allVisibleSelected = visible.length > 0 && visibleSelected === visible.length;
@@ -452,10 +476,12 @@ export function CommuniqueGenerator() {
   const chooseLevel = (value: string) => {
     setLevelFilter(value);
     if (value !== "all" && classFilter !== "all") {
-      const stillThere = students.some((student) => student.levelName === value && student.className === classFilter);
+      const stillThere = students.some((student) => inScope(student, value, classFilter));
       if (!stillThere) setClassFilter("all");
     }
   };
+
+  const scopeLabel = classFilter !== "all" ? classFilter : levelFilter !== "all" ? levelFilter : "All classes";
 
   const handleSelectVisible = (checked: boolean) => {
     const next = new Set(selected);
@@ -498,12 +524,15 @@ export function CommuniqueGenerator() {
 
     const per = Math.max(1, +perPage);
     const single = per === 1;
+    // One class finishes before the next begins, and a page never mixes classes.
     const pages: StudentReminder[][] = [];
-    for (let i = 0; i < listPupils.length; i += per) pages.push(listPupils.slice(i, i + per));
+    for (const group of classGroups(listPupils)) {
+      for (let i = 0; i < group.pupils.length; i += per) pages.push(group.pupils.slice(i, i + per));
+    }
 
     const slipHtml = (student: StudentReminder) => `
       <div class="slip">
-        <div class="head">JERICHO SCHOOL <span class="sub">— Payment Reminder</span></div>
+        <div class="head">JERICHO SCHOOL <span class="sub">— ${escapeHtml(student.className)} Payment Reminder</span></div>
         <div class="due">${dueLinesHtml(student)}</div>
         <div class="rule"></div>
         <div class="body">${fillTemplateHtml(template, student)}</div>
@@ -534,7 +563,7 @@ export function CommuniqueGenerator() {
         .body { font-size:12.5px; line-height:1.45; margin-top:8px; }
         .cut { border-top:1px dashed #B0B0B0; margin:6px 0; }`;
 
-    if (!openPrintDocument("Communiqués", pagesHtml, css)) {
+    if (!openPrintDocument(`Communiqués — ${scopeLabel}`, pagesHtml, css)) {
       toast.error("Pop-up blocked — allow pop-ups to print");
       return;
     }
@@ -557,7 +586,7 @@ export function CommuniqueGenerator() {
       td { border-bottom: 1px solid #E4E4E4; padding: 7px 8px; font-size: 12.5px; vertical-align: top; }
       .note { margin-top: 14px; font-size: 12.5px; }
     `;
-    if (!openPrintDocument("Class lists", body, css)) {
+    if (!openPrintDocument(`Class lists — ${scopeLabel}`, body, css)) {
       toast.error("Pop-up blocked — allow pop-ups to print");
       return;
     }
@@ -654,19 +683,18 @@ export function CommuniqueGenerator() {
                   <div>
                     <p className="font-medium" style={{ color: "var(--dark-gray)" }}>
                       {visibleSelected} of {visible.length} shown
-                      {narrowed ? ` · ${selectedCount} selected in all` : " selected"}
                     </p>
                     <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
                       {narrowed
-                        ? `${classFilter !== "all" ? classFilter : levelFilter} · ${visible.length} pupil${visible.length === 1 ? "" : "s"} · ${rwf(visibleDue)} due in this list.`
-                        : "Everyone listed is due. They start selected. Choose a level or a class to check one class."}
+                        ? `${scopeLabel} only · ${visible.length} pupil${visible.length === 1 ? "" : "s"} · ${rwf(visibleDue)} due. Other levels are not in this print.`
+                        : "Everyone listed is due. Choose a P-level or a class before printing, so the job is that level only."}
                     </p>
                   </div>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <Button variant="outline" onClick={handlePrintLists} disabled={listPupils.length === 0}
                     className="h-11 w-full sm:w-auto" style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
-                    <Printer size={16} className="mr-2" /> Print class list
+                    <Printer size={16} className="mr-2" /> Print {scopeLabel} list
                   </Button>
                   <Button onClick={() => setCurrentStep("compose")} disabled={selectedCount === 0}
                     className="h-11 w-full sm:w-auto" style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
@@ -838,11 +866,11 @@ export function CommuniqueGenerator() {
 
               <div className="mt-4 p-3 rounded-lg" style={{ backgroundColor: "#F0FDF4" }}>
                 <p className="text-sm" style={{ color: "var(--success-green)" }}>
-                  This message will be generated for <strong>{listPupils.length}</strong> student{listPupils.length !== 1 ? "s" : ""} in this list
+                  This print is <strong>{scopeLabel}</strong> only
                   {listPupils.length > 0 && (
-                    <> — <strong>{Math.ceil(listPupils.length / Math.max(1, +perPage))}</strong> page{Math.ceil(listPupils.length / Math.max(1, +perPage)) !== 1 ? "s" : ""} at {perPage} per page.</>
+                    <> — <strong>{listPupils.length}</strong> pupil{listPupils.length === 1 ? "" : "s"}, <strong>{Math.ceil(listPupils.length / Math.max(1, +perPage))}</strong> page{Math.ceil(listPupils.length / Math.max(1, +perPage)) !== 1 ? "s" : ""}.</>
                   )}
-                  {narrowed && selectedCount !== listPupils.length ? ` ${selectedCount} stay selected in the other classes.` : ""}
+                  {narrowed ? " Other levels are left out." : ""}
                 </p>
               </div>
             </CardContent>
@@ -874,7 +902,7 @@ export function CommuniqueGenerator() {
                   </Select>
                   <Button variant="outline" onClick={handlePrintLists} disabled={lists.length === 0} className="h-10"
                     style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
-                    <Printer size={16} className="mr-2" /> Print {lists.length === 1 ? lists[0].className : "class lists"}
+                    <Printer size={16} className="mr-2" /> Print {scopeLabel} list
                   </Button>
                 </div>
               </div>
@@ -947,7 +975,7 @@ export function CommuniqueGenerator() {
               </div>
               <Button variant="outline" onClick={handlePrintLists} disabled={lists.length === 0} className="h-11"
                 style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
-                <Printer size={18} className="mr-2" /> Print class list
+                <Printer size={18} className="mr-2" /> Print {scopeLabel} list
               </Button>
               <Button variant="outline" onClick={handleDownload} className="h-11"
                 style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
@@ -955,7 +983,7 @@ export function CommuniqueGenerator() {
               </Button>
               <Button onClick={handlePrint} className="h-11"
                 style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
-                <Printer size={18} className="mr-2" /> Print / Save as PDF
+                <Printer size={18} className="mr-2" /> Print {scopeLabel}
               </Button>
             </div>
           </div>
