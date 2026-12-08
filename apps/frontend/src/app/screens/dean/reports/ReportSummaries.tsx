@@ -5,7 +5,6 @@ import { api, BASE_URL } from "../../../../lib/api";
 import { AverageChart, BandChart, ScaleComparison, SubjectChart } from "../../../components/analytics-charts";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../../components/academic";
 import { Button } from "../../../components/ui/button";
-import { Input } from "../../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../../components/ui/select";
 
 async function downloadSummary(path: string, fallbackName: string) {
@@ -70,9 +69,6 @@ export function ReportSummaries() {
   const [termId, setTermId] = useState("");
   const [classId, setClassId] = useState("all");
   const [subjectGrade, setSubjectGrade] = useState("school");
-  const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
   const [downloading, setDownloading] = useState<"pdf" | "xlsx" | null>(null);
 
   const load = useCallback(async (nextTerm?: string) => {
@@ -87,22 +83,6 @@ export function ReportSummaries() {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
-
-  const ask = async () => {
-    if (question.trim().length < 3) return;
-    setAsking(true);
-    try {
-      const res = await api.post<{ answer: string }>("/api/v1/academics/summaries/ask", {
-        question: question.trim(),
-        ...(termId ? { term_id: Number(termId) } : {}),
-      });
-      setAnswer(res.answer);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Could not answer");
-    } finally {
-      setAsking(false);
-    }
-  };
 
   const download = async (format: "pdf" | "xlsx") => {
     setDownloading(format);
@@ -399,26 +379,6 @@ export function ReportSummaries() {
         </div>
       </section>
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
-          Ask about these results
-        </h2>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <Input value={question} onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g. Which subject is weakest in Primary Five?"
-            className="h-11" onKeyDown={(e) => { if (e.key === "Enter") ask(); }} />
-          <Button onClick={ask} disabled={asking || question.trim().length < 3}
-            style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>
-            {asking ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Send size={16} className="mr-1.5" />}
-            Ask
-          </Button>
-        </div>
-        {answer && (
-          <p className="text-sm rounded-xl border p-3 whitespace-pre-wrap" style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}>
-            {answer}
-          </p>
-        )}
-      </section>
     </div>
   );
 }

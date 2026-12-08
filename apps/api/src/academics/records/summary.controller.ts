@@ -10,7 +10,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Response } from 'express';
 import { CurrentUser } from '../../auth/current-user.decorator';
@@ -19,6 +19,7 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { User } from '../../entities/user.entity';
 import { RULES } from '../assessments/dto/input-rules';
+import { MBAZA_TOPICS } from './mbaza-guard';
 import { SummaryExportService } from './summary-export.service';
 import { SummaryService } from './summary.service';
 
@@ -47,9 +48,15 @@ class SummaryExportQuery extends SummaryTermQuery {
 }
 
 class AskSummaryDto {
+  @IsOptional()
   @IsString()
-  @Length(3, 400)
-  question: string;
+  @MaxLength(400)
+  question?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn([...MBAZA_TOPICS])
+  topic?: string;
 
   @IsOptional()
   @Type(() => Number)
@@ -129,7 +136,7 @@ export class SummaryController {
   @Post('ask')
   @Roles('teacher', 'dean', 'principal', 'super_admin')
   ask(@CurrentUser() user: User, @Body() dto: AskSummaryDto) {
-    return this.summaries.ask(user, dto.question, dto.term_id);
+    return this.summaries.ask(user, dto.question, dto.term_id, dto.topic);
   }
 
   private async sendExport(

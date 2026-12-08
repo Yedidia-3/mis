@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { MbazaDock } from "../components/MbazaDock";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useAutoRefresh } from "../../lib/useAutoRefresh";
@@ -412,6 +413,9 @@ export function AuthLayout() {
           </div>
         </main>
       </div>
+      {["teacher", "dean", "principal", "super_admin"].includes(user.role)
+        && location.pathname !== "/change-password"
+        && <MbazaDock role={user.role} />}
     </div>
   );
 }

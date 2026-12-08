@@ -1,11 +1,10 @@
-import { BookOpen, FileSpreadsheet, FileText, Loader2, Send } from "lucide-react";
+import { BookOpen, FileSpreadsheet, FileText, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, BASE_URL } from "../../../lib/api";
 import { AverageChart, BandChart, ScaleComparison, SubjectChart } from "../../components/analytics-charts";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../components/academic";
 import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 
 async function downloadSummary(path: string, fallbackName: string) {
@@ -62,9 +61,6 @@ interface Data {
 export function TeacherReportSummaries() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
   const [focusClass, setFocusClass] = useState("all");
   const [termId, setTermId] = useState("");
   const [downloading, setDownloading] = useState<"pdf" | "xlsx" | null>(null);
@@ -81,22 +77,6 @@ export function TeacherReportSummaries() {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
-
-  const ask = async () => {
-    if (question.trim().length < 3) return;
-    setAsking(true);
-    try {
-      const res = await api.post<{ answer: string }>("/api/v1/academics/summaries/ask", {
-        question: question.trim(),
-        ...(termId ? { term_id: Number(termId) } : {}),
-      });
-      setAnswer(res.answer);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Could not answer");
-    } finally {
-      setAsking(false);
-    }
-  };
 
   const download = async (format: "pdf" | "xlsx") => {
     setDownloading(format);
@@ -336,26 +316,6 @@ export function TeacherReportSummaries() {
         </>
       )}
 
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>
-          Ask about these results
-        </h2>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <Input value={question} onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g. Which of my subjects is weakest?"
-            className="h-11" onKeyDown={(e) => { if (e.key === "Enter") ask(); }} />
-          <Button onClick={ask} disabled={asking || question.trim().length < 3}
-            style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>
-            {asking ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Send size={16} className="mr-1.5" />}
-            Ask
-          </Button>
-        </div>
-        {answer && (
-          <p className="text-sm rounded-xl border p-3 whitespace-pre-wrap" style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}>
-            {answer}
-          </p>
-        )}
-      </section>
     </div>
   );
 }
