@@ -57,7 +57,7 @@ class SummaryExportQuery extends SummaryTermQuery {
 class AskSummaryDto {
   @IsOptional()
   @IsString()
-  @MaxLength(2500)
+  @MaxLength(20000)
   question?: string;
 
   @IsOptional()

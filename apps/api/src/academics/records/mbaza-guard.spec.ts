@@ -7,6 +7,7 @@ import {
   asksForBestPerformer,
   factsText,
   MbazaBrief,
+  QUESTION_LIMIT,
   readQuestion,
   screenQuestion,
 } from './mbaza-guard';
@@ -83,8 +84,9 @@ describe('mbaza guards', () => {
     const poem = screenQuestion('The moon poured a pale ribbon of silver across the empty page, and the dust made a slow study of the sun.');
     expect('refusal' in poem).toBe(true);
     if ('refusal' in poem) expect(poem.refusal).toContain('best performer');
-    const buried = `${'In the margin of the day I wrote and rewrote a line about the light. '.repeat(80)} Who occupies the foremost place among the learners?`;
-    expect(buried.length).toBeGreaterThan(2500);
+    const line = 'In the margin of the day I wrote and rewrote a line about the light. ';
+    const buried = `${line.repeat(Math.ceil((QUESTION_LIMIT + 200) / line.length))} Who occupies the foremost place among the learners?`;
+    expect(buried.length).toBeGreaterThan(QUESTION_LIMIT);
     const late = readQuestion(buried);
     expect('refusal' in late).toBe(false);
     if (!('refusal' in late)) {

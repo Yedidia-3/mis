@@ -51,7 +51,8 @@ const SENSITIVE = [
 ];
 
 /** A passage may be literary. Mbaza reads the whole of it, up to this limit, and keeps only the part about transcripts. */
-export const QUESTION_LIMIT = 2500;
+/** A long literary passage, about three thousand words. */
+export const QUESTION_LIMIT = 20000;
 
 const BEST_PERFORMER =
   /\b(best|top|highest|leading|foremost|preeminent)\s+(performer|pupil|student|learner|eleve)s?\b|\b(first place|who came first|highest (mark|score|result)|top of the class|premier de la classe|meilleur eleve)\b|\bwho\b.{0,40}\b(best|top|first|leading|foremost)\b|\b(outshone|outshines|stands first|stand first|risen furthest|distinguished themselves|leading light|most accomplished|occupies the foremost)\b/i;
@@ -189,7 +190,7 @@ export function readQuestion(raw: string): { refusal: string } | { text: string;
     return { refusal: 'I cannot follow that request. I only answer about transcripts and performance for the records you are allowed to see.' };
   }
   const clipped = cleaned.length > QUESTION_LIMIT;
-  const text = clipped ? `${cleaned.slice(0, 1800)} ${cleaned.slice(-700)}` : cleaned;
+  const text = clipped ? `${cleaned.slice(0, 14000)} ${cleaned.slice(-6000)}` : cleaned;
   const folded = plain(text);
   const interest = interestsIn(folded);
   const named = mentions(folded);
