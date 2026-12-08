@@ -4,6 +4,7 @@ import { User } from '../../entities/user.entity';
 import {
   BulletinCode, canonicalSubject, MIDTERM_MAXIMA, primaryYear,
 } from './bulletin';
+import { ensureOralScoreColumn } from './bulletin-setup';
 import { ensureTermReportTables } from './term-tables';
 import { termReport, TermOwner, TermSubjectDef } from './term-bulletin';
 
@@ -87,6 +88,7 @@ export async function buildPerformanceCompare(
 ) {
   const supervisor = SUPERVISORS.includes(user.role);
   await ensureTermReportTables(db);
+  await ensureOralScoreColumn(db);
 
   const classRows: any[] = await db.query(
     `SELECT c.id, c.name, c.teacher_id, pl.id AS p_level_id, pl.name AS p_level_name
@@ -162,7 +164,7 @@ export async function buildPerformanceCompare(
 
   const midRows: any[] = classIds.length
     ? await db.query(
-        `SELECT class_id, subject_id, student_id, score FROM midterm_scores
+        `SELECT class_id, subject_id, student_id, score + COALESCE(oral_score, 0) AS score FROM midterm_scores
          WHERE term_id = $1 AND class_id = ANY($2) AND score IS NOT NULL`,
         [ctx.term.id, classIds],
       )

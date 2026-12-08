@@ -145,7 +145,7 @@ export class ReportsService {
     const ready = subjects.filter((s): s is { id: number; code: BulletinCode; name: string; max: number } => !!s);
     const scoreRows: any[] = ready.length
       ? await this.db.query(
-          `SELECT student_id, subject_id, score FROM midterm_scores
+          `SELECT student_id, subject_id, score + COALESCE(oral_score, 0) AS score FROM midterm_scores
            WHERE class_id = $1 AND term_id = $2 AND subject_id = ANY($3)`,
           [cls.id, term.id, ready.map((s) => s.id)],
         )

@@ -1,11 +1,10 @@
 /**
  * End-of-term report card and the progressive (annual) report.
  *
- * The rows and the maxima are the ones on the school's printed sheets:
- * P1, P2, and the shared P4–P6 card. P3 was not on those sheets. It keeps
- * the P4–P6 names, with French still a core subject out of 60 (20 + 40)
- * and the other core subjects out of 100, which is what the mid-term
- * workbook already uses for P3.
+ * The rows and the maxima follow the school's printed sheets.
+ * English and French are the exception the teachers record: a written
+ * paper out of 80 and an oral out of 20, on the test and on the exam.
+ * P3 uses the upper-school names, and French stays a core subject there.
  *
  * Test and exam are each out of the same maximum. The subject total is
  * their sum. A blank prints as zero and is flagged.
@@ -44,7 +43,7 @@ const P1: TermSubjectDef[] = [
   row('ENG_ORAL', 'ENGLISH/ORAL', 20, true, 'ENGLISH'),
   row('ENG_GRAM', 'ENGLISH/GRAMMAR', 80, true, 'ENGLISH'),
   row('FR_ORAL', 'FRANCAIS/ORAL', 20, true, 'FRANCAIS'),
-  row('FR_GRAM', 'FRANCAIS/GRAMMAR', 60, true, 'FRANCAIS'),
+  row('FR_GRAM', 'FRANCAIS/GRAMMAR', 80, true, 'FRANCAIS'),
   row('KINY', 'KINYARWANDA', 80, true, 'KINY'),
   row('SOCIAL', 'ESR', 30, true, 'SRS'),
   row('STE', 'STE', 30, true, 'SET'),
@@ -55,10 +54,10 @@ const P1: TermSubjectDef[] = [
 const P2: TermSubjectDef[] = [
   row('MATH', 'Mathematics', 60, true, 'MATH'),
   row('KINY', 'KINYARWANDA', 60, true, 'KINY'),
-  row('ENG_ORAL', 'ENGLISH/ORAL', 30, true, 'ENGLISH'),
-  row('ENG_GRAM', 'ENGLISH/GRAMMAR', 70, true, 'ENGLISH'),
-  row('FR_ORAL', 'FRANCAIS/ORAL', 30, true, 'FRANCAIS'),
-  row('FR_GRAM', 'FRANCAIS/GRAMMAR', 70, true, 'FRANCAIS'),
+  row('ENG_ORAL', 'ENGLISH/ORAL', 20, true, 'ENGLISH'),
+  row('ENG_GRAM', 'ENGLISH/GRAMMAR', 80, true, 'ENGLISH'),
+  row('FR_ORAL', 'FRANCAIS/ORAL', 20, true, 'FRANCAIS'),
+  row('FR_GRAM', 'FRANCAIS/GRAMMAR', 80, true, 'FRANCAIS'),
   row('SOCIAL', 'ETUDES SOCIALES', 50, true, 'SRS'),
   row('STE', 'STE', 30, true, 'SET'),
   row('ART', 'INITIATION ARTISTIQUE', 10, false, 'ART'),
@@ -73,7 +72,7 @@ const P3: TermSubjectDef[] = [
   row('STE', 'SET', 100, true, 'SET'),
   row('KINY', 'KINYARWANDA', 100, true, 'KINY'),
   row('FR_ORAL', 'FRANCAIS/ORAL', 20, true, 'FRANCAIS'),
-  row('FR_GRAM', 'FRANCAIS/GRAMMAR', 40, true, 'FRANCAIS'),
+  row('FR_GRAM', 'FRANCAIS/GRAMMAR', 80, true, 'FRANCAIS'),
   row('ART', 'CREATIVE ARTS', 10, false, 'ART'),
   row('PE', 'EPS', 5, false, 'PE'),
 ];
@@ -85,8 +84,8 @@ const UPPER: TermSubjectDef[] = [
   row('SOCIAL', 'SRS', 100, true, 'SRS'),
   row('STE', 'SET', 100, true, 'SET'),
   row('KINY', 'KINYARWANDA', 100, true, 'KINY'),
-  row('FR_ORAL', 'FRANCAIS/ORALE', 10, false, 'FRANCAIS'),
-  row('FR_GRAM', 'FRANCAIS/GRAMMAIRE', 30, false, 'FRANCAIS'),
+  row('FR_ORAL', 'FRANCAIS/ORALE', 20, false, 'FRANCAIS'),
+  row('FR_GRAM', 'FRANCAIS/GRAMMAIRE', 80, false, 'FRANCAIS'),
   row('ART', 'CREATIVE ARTS', 5, false, 'ART'),
   row('PE', 'PES', 5, false, 'PE'),
 ];

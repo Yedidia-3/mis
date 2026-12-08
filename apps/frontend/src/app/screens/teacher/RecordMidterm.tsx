@@ -9,7 +9,10 @@ import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 
 interface Student { id: number; name: string }
-interface Subject { id: number; code: string; name: string; max: number; submitted?: boolean }
+interface Subject {
+  id: number; code: string; name: string; max: number; submitted?: boolean;
+  written_max?: number | null; oral_max?: number | null;
+}
 interface Term { id: number; name: string; status: string }
 interface Sheet {
   mode: "nursery" | "midterm";
@@ -18,7 +21,7 @@ interface Sheet {
   locked: boolean;
   students: Student[];
   subjects?: Subject[];
-  scores?: { student_id: number; subject_id: number; score: number }[];
+  scores?: { student_id: number; subject_id: number; score: number | null; oral?: number | null }[];
   submissions?: { subject_id: number; status: string; submitted_at: string }[];
 }
 interface Payload {
@@ -33,6 +36,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
   const [termId, setTermId] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [marks, setMarks] = useState<Record<number, string>>({});
+  const [orals, setOrals] = useState<Record<number, string>>({});
   const [filter, setFilter] = useState<"all" | "blank" | "recorded">("all");
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
@@ -49,12 +53,16 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
     setSubjectId(chosen);
     const picked = subjects.find((s) => String(s.id) === chosen);
     const next: Record<number, string> = {};
+    const nextOral: Record<number, string> = {};
     if (picked) {
       for (const row of res.sheet?.scores ?? []) {
-        if (row.subject_id === picked.id) next[row.student_id] = String(row.score);
+        if (row.subject_id !== picked.id) continue;
+        if (row.score !== null && row.score !== undefined) next[row.student_id] = String(row.score);
+        if (row.oral !== null && row.oral !== undefined) nextOral[row.student_id] = String(row.oral);
       }
     }
     setMarks(next);
+    setOrals(nextOral);
   };
 
   const load = useCallback(async (nextTerm?: string, keepSubject?: string) => {
@@ -82,37 +90,62 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
     return sheet.students.filter((student) => {
       if (q && !student.name.toLowerCase().includes(q)) return false;
       const value = (marks[student.id] ?? "").trim();
-      if (filter === "blank") return value === "";
-      if (filter === "recorded") return value !== "";
+      const oral = (orals[student.id] ?? "").trim();
+      const ready = subject?.oral_max ? value !== "" && oral !== "" : value !== "";
+      if (filter === "blank") return !ready;
+      if (filter === "recorded") return ready;
       return true;
     });
-  }, [sheet, search, filter, marks]);
+  }, [sheet, subject, search, filter, marks, orals]);
 
   const markError = useMemo(() => {
     if (!subject) return null;
+    const writtenMax = subject.written_max ?? subject.max;
     for (const student of sheet?.students ?? []) {
-      const message = validateScore(marks[student.id] ?? "", subject.max).error;
+      const message = validateScore(marks[student.id] ?? "", writtenMax).error;
       if (message) return `${student.name}: ${message}`;
+      if (subject.oral_max) {
+        const oralMessage = validateScore(orals[student.id] ?? "", subject.oral_max).error;
+        if (oralMessage) return `${student.name}, oral: ${oralMessage}`;
+      }
     }
     return null;
-  }, [sheet, subject, marks]);
+  }, [sheet, subject, marks, orals]);
 
   const blankCount = useMemo(() => {
     if (!sheet || !subject) return 0;
-    return sheet.students.filter((student) => !(marks[student.id] ?? "").trim()).length;
-  }, [sheet, subject, marks]);
+    return sheet.students.filter((student) => {
+      if (!(marks[student.id] ?? "").trim()) return true;
+      return !!subject.oral_max && !(orals[student.id] ?? "").trim();
+    }).length;
+  }, [sheet, subject, marks, orals]);
 
   const chooseSubject = (id: string) => {
     setSubjectId(id);
     const picked = sheet?.subjects?.find((s) => String(s.id) === id);
     const next: Record<number, string> = {};
+    const nextOral: Record<number, string> = {};
     if (picked) {
       for (const row of sheet?.scores ?? []) {
-        if (row.subject_id === picked.id) next[row.student_id] = String(row.score);
+        if (row.subject_id !== picked.id) continue;
+        if (row.score !== null && row.score !== undefined) next[row.student_id] = String(row.score);
+        if (row.oral !== null && row.oral !== undefined) nextOral[row.student_id] = String(row.oral);
       }
     }
     setMarks(next);
+    setOrals(nextOral);
   };
+
+  const scorePayload = () => sheet && subject ? sheet.students.map((student) => {
+    const raw = (marks[student.id] ?? "").trim();
+    const oral = (orals[student.id] ?? "").trim();
+    return {
+      student_id: student.id,
+      subject_id: subject.id,
+      score: raw === "" ? null : Number(raw),
+      oral: subject.oral_max ? (oral === "" ? null : Number(oral)) : null,
+    };
+  }) : [];
 
   const save = async () => {
     if (!sheet || !subject || markError || submitted) return;
@@ -121,10 +154,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
       const res = await api.put<Payload>("/api/v1/academics/assessments/recording-sheet", {
         class_id: Number(classId),
         term_id: Number(termId),
-        scores: sheet.students.map((student) => {
-          const raw = (marks[student.id] ?? "").trim();
-          return { student_id: student.id, subject_id: subject.id, score: raw === "" ? null : Number(raw) };
-        }),
+        scores: scorePayload(),
       });
       applySheet(res, String(subject.id));
       toast.success(`${subject.name} saved`);
@@ -159,10 +189,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
     const res = await api.put<Payload>("/api/v1/academics/assessments/recording-sheet", {
       class_id: Number(classId),
       term_id: Number(termId),
-      scores: sheet.students.map((student) => {
-        const raw = (marks[student.id] ?? "").trim();
-        return { student_id: student.id, subject_id: subject.id, score: raw === "" ? null : Number(raw) };
-      }),
+      scores: scorePayload(),
     });
     applySheet(res, String(subject.id));
   };
@@ -239,7 +266,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
               <SelectContent>
                 {sheet.subjects.map((item) => (
                   <SelectItem key={item.id} value={String(item.id)}>
-                    {item.name} · out of {item.max}{item.submitted ? " · submitted" : ""}
+                    {item.name} · out of {item.max}{item.oral_max ? ` (${item.written_max} written + ${item.oral_max} oral)` : ""}{item.submitted ? " · submitted" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -270,7 +297,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
           {submitted
             ? `${subject?.name} is with the dean. Reopen only to correct a mark.`
             : blankCount > 0
-              ? `Save as you go. ${blankCount} pupil${blankCount === 1 ? "" : "s"} still need a mark before Submit to dean.`
+              ? `${subject?.oral_max ? "English and French are out of 100: written /80 and oral /20. " : ""}Save as you go. ${blankCount} pupil${blankCount === 1 ? "" : "s"} still need ${subject?.oral_max ? "a written mark and an oral" : "a mark"} before Submit to dean.`
               : `Every pupil has a mark for ${subject?.name}. Submit to dean when you are ready.`}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -324,19 +351,22 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
               <th className="text-left px-3 py-3 font-medium w-12">#</th>
               <th className="text-left px-3 py-3 font-medium">Pupil</th>
               <th className="text-right px-3 py-3 font-medium w-40">
-                {subject?.name} <span className="font-normal opacity-80">/ {subject?.max}</span>
+                {subject?.oral_max ? "Written" : subject?.name} <span className="font-normal opacity-80">/ {subject?.written_max ?? subject?.max}</span>
               </th>
+              {subject?.oral_max ? (
+                <th className="text-right px-3 py-3 font-medium w-36">Oral <span className="font-normal opacity-80">/ {subject.oral_max}</span></th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={3} className="px-3 py-8 text-center" style={{ color: "var(--mid-gray)" }}>No pupils match this filter.</td></tr>
+              <tr><td colSpan={subject?.oral_max ? 4 : 3} className="px-3 py-8 text-center" style={{ color: "var(--mid-gray)" }}>No pupils match this filter.</td></tr>
             ) : rows.map((student, index) => (
               <tr key={student.id} className="border-t" style={{ borderColor: "var(--border)" }}>
                 <td className="px-3 py-2" style={{ color: "var(--mid-gray)" }}>{index + 1}</td>
                 <td className="px-3 py-2 font-medium" style={{ color: "var(--dark-gray)" }}>{student.name}</td>
                 <td className="px-3 py-2">
-                  <Input inputMode="decimal" disabled={locked} aria-label={`${student.name} ${subject?.name ?? "mark"}`}
+                  <Input inputMode="decimal" disabled={locked} aria-label={`${student.name} ${subject?.oral_max ? "written" : subject?.name ?? "mark"}`}
                     value={marks[student.id] ?? ""}
                     onChange={(e) => {
                       const value = sanitiseNumberTyping(e.target.value);
@@ -345,6 +375,18 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
                     }}
                     className="text-right tabular-nums" />
                 </td>
+                {subject?.oral_max ? (
+                  <td className="px-3 py-2">
+                    <Input inputMode="decimal" disabled={locked} aria-label={`${student.name} oral`}
+                      value={orals[student.id] ?? ""}
+                      onChange={(e) => {
+                        const value = sanitiseNumberTyping(e.target.value);
+                        if (value === null) return;
+                        setOrals({ ...orals, [student.id]: value });
+                      }}
+                      className="text-right tabular-nums" />
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>

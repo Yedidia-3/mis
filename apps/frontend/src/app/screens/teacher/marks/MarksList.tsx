@@ -22,7 +22,10 @@ const DECISIONS = [
 ];
 
 interface Student { id: number; name: string; student_id_number: string | null }
-interface Subject { id: number; code: string; name: string; max: number }
+interface Subject {
+  id: number; code: string; name: string; max: number;
+  written_max?: number | null; oral_max?: number | null;
+}
 interface Area { code: string; title: string; subjects: { code: string; name: string }[] }
 interface Term { id: number; name: string; status: string }
 interface ClassOption { id: number; label: string; mode: "nursery" | "midterm" }
@@ -33,7 +36,7 @@ interface Sheet {
   locked: boolean;
   students: Student[];
   subjects?: Subject[];
-  scores?: { student_id: number; subject_id: number; score: number }[];
+  scores?: { student_id: number; subject_id: number; score: number | null; oral?: number | null }[];
   areas?: Area[];
   ratings?: { student_id: number; subject_code: string; rating: Rating }[];
   observations?: { student_id: number; observation: string }[];
@@ -53,6 +56,7 @@ export function MarksList() {
   const [classId, setClassId] = useState<string>("");
   const [termId, setTermId] = useState<string>("");
   const [marks, setMarks] = useState<Record<string, string>>({});
+  const [orals, setOrals] = useState<Record<string, string>>({});
   const [ratings, setRatings] = useState<Record<string, Rating | "">>({});
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [decisions, setDecisions] = useState<Record<number, string>>({});
@@ -78,8 +82,14 @@ export function MarksList() {
       const sheet = res.sheet;
       if (sheet?.mode === "midterm") {
         const next: Record<string, string> = {};
-        for (const row of sheet.scores ?? []) next[`${row.student_id}:${row.subject_id}`] = String(row.score);
+        const nextOral: Record<string, string> = {};
+        for (const row of sheet.scores ?? []) {
+          const key = `${row.student_id}:${row.subject_id}`;
+          if (row.score !== null && row.score !== undefined) next[key] = String(row.score);
+          if (row.oral !== null && row.oral !== undefined) nextOral[key] = String(row.oral);
+        }
         setMarks(next);
+        setOrals(nextOral);
       } else if (sheet?.mode === "nursery") {
         const next: Record<string, Rating | ""> = {};
         for (const row of sheet.ratings ?? []) next[`${row.student_id}:${row.subject_code}`] = row.rating;
@@ -100,12 +110,17 @@ export function MarksList() {
     if (sheet?.mode !== "midterm") return null;
     for (const subject of sheet.subjects ?? []) {
       for (const student of sheet.students) {
-        const message = validateScore(marks[`${student.id}:${subject.id}`] ?? "", subject.max).error;
+        const key = `${student.id}:${subject.id}`;
+        const message = validateScore(marks[key] ?? "", subject.written_max ?? subject.max).error;
         if (message) return `${student.name}, ${subject.name}: ${message}`;
+        if (subject.oral_max) {
+          const oralMessage = validateScore(orals[key] ?? "", subject.oral_max).error;
+          if (oralMessage) return `${student.name}, ${subject.name} oral: ${oralMessage}`;
+        }
       }
     }
     return null;
-  }, [sheet, marks]);
+  }, [sheet, marks, orals]);
 
   const save = async () => {
     if (!sheet || markError) return;
@@ -114,8 +129,15 @@ export function MarksList() {
       const body: Record<string, unknown> = { class_id: Number(classId), term_id: Number(termId) };
       if (sheet.mode === "midterm") {
         body.scores = sheet.students.flatMap((student) => (sheet.subjects ?? []).map((subject) => {
-          const raw = (marks[`${student.id}:${subject.id}`] ?? "").trim();
-          return { student_id: student.id, subject_id: subject.id, score: raw === "" ? null : Number(raw) };
+          const key = `${student.id}:${subject.id}`;
+          const raw = (marks[key] ?? "").trim();
+          const oral = (orals[key] ?? "").trim();
+          return {
+            student_id: student.id,
+            subject_id: subject.id,
+            score: raw === "" ? null : Number(raw),
+            oral: subject.oral_max ? (oral === "" ? null : Number(oral)) : null,
+          };
         }));
       } else {
         const codes = (sheet.areas ?? []).flatMap((a) => a.subjects.map((s) => s.code));
@@ -149,7 +171,7 @@ export function MarksList() {
         title="Marks"
         subtitle={sheet?.mode === "nursery"
           ? "Tap a colour for each activity. The bulletin prints that colour. Add a short observation for the term."
-          : "Enter each pupil's points. The maximum is already on the sheet, so you only type the mark."}
+          : "Enter each pupil's points. English and French are written /80 and oral /20. The maximum is already on the sheet."}
         actions={
           <Button onClick={save} disabled={!sheet || locked || saving || !!markError}
             style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>
@@ -202,7 +224,7 @@ export function MarksList() {
           ) : !sheet ? <Loading /> : sheet.students.length === 0 ? (
             <EmptyState icon={<Save size={44} />} title="This class has no pupils" />
           ) : sheet.mode === "midterm" ? (
-            sheet.subjects?.length ? <MidtermGrid sheet={sheet} marks={marks} setMarks={setMarks} locked={locked} /> : (
+            sheet.subjects?.length ? <MidtermGrid sheet={sheet} marks={marks} setMarks={setMarks} orals={orals} setOrals={setOrals} locked={locked} /> : (
               <EmptyState icon={<Save size={44} />} title="No subject of yours on this bulletin">
                 The mid-term sheet lists Mathematics, Social Studies, Kinyarwanda, English, SET and French.
               </EmptyState>
@@ -217,14 +239,29 @@ export function MarksList() {
   );
 }
 
-function MidtermGrid({ sheet, marks, setMarks, locked }: {
-  sheet: Sheet; marks: Record<string, string>; setMarks: (v: Record<string, string>) => void; locked: boolean;
+function MidtermGrid({ sheet, marks, setMarks, orals, setOrals, locked }: {
+  sheet: Sheet;
+  marks: Record<string, string>;
+  setMarks: (v: Record<string, string>) => void;
+  orals: Record<string, string>;
+  setOrals: (v: Record<string, string>) => void;
+  locked: boolean;
 }) {
   const subjects = sheet.subjects ?? [];
-  const set = (studentId: number, subjectId: number, raw: string) => {
+  const columns = subjects.flatMap((subject) => (
+    subject.oral_max
+      ? [
+          { key: `${subject.id}:written`, subject, part: "written" as const, title: subject.name, hint: `written / ${subject.written_max}` },
+          { key: `${subject.id}:oral`, subject, part: "oral" as const, title: "Oral", hint: `/ ${subject.oral_max}` },
+        ]
+      : [{ key: `${subject.id}:written`, subject, part: "written" as const, title: subject.name, hint: `out of ${subject.max}` }]
+  ));
+  const set = (studentId: number, subjectId: number, part: "written" | "oral", raw: string) => {
     const value = sanitiseNumberTyping(raw);
     if (value === null) return;
-    setMarks({ ...marks, [`${studentId}:${subjectId}`]: value });
+    const key = `${studentId}:${subjectId}`;
+    if (part === "oral") setOrals({ ...orals, [key]: value });
+    else setMarks({ ...marks, [key]: value });
   };
   return (
     <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
@@ -232,10 +269,10 @@ function MidtermGrid({ sheet, marks, setMarks, locked }: {
         <thead>
           <tr style={{ backgroundColor: "var(--light-gray)", color: "var(--mid-gray)" }}>
             <th className="text-left px-3 py-3 font-medium sticky left-0 bg-[var(--light-gray)]">Pupil</th>
-            {subjects.map((s) => (
-              <th key={s.id} className="px-2 py-3 font-medium text-center">
-                <div style={{ color: "var(--dark-gray)" }}>{s.name}</div>
-                <div className="text-xs font-normal">out of {s.max}</div>
+            {columns.map((column) => (
+              <th key={column.key} className="px-2 py-3 font-medium text-center">
+                <div style={{ color: "var(--dark-gray)" }}>{column.title}</div>
+                <div className="text-xs font-normal">{column.hint}</div>
               </th>
             ))}
           </tr>
@@ -246,21 +283,26 @@ function MidtermGrid({ sheet, marks, setMarks, locked }: {
               <td className="px-3 py-2 sticky left-0 bg-white">
                 <div className="font-medium" style={{ color: "var(--dark-gray)" }}>{student.name}</div>
               </td>
-              {subjects.map((subject, col) => (
-                <td key={subject.id} className="px-2 py-2">
-                  <Input inputMode="decimal" disabled={locked} aria-label={`${student.name} ${subject.name}`}
-                    value={marks[`${student.id}:${subject.id}`] ?? ""}
-                    onChange={(e) => set(student.id, subject.id, e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        document.getElementById(`m-${row + 1}-${col}`)?.focus();
-                      }
-                    }}
-                    id={`m-${row}-${col}`}
-                    className="text-right tabular-nums" />
-                </td>
-              ))}
+              {columns.map((column, col) => {
+                const key = `${student.id}:${column.subject.id}`;
+                const value = column.part === "oral" ? orals[key] ?? "" : marks[key] ?? "";
+                return (
+                  <td key={column.key} className="px-2 py-2">
+                    <Input inputMode="decimal" disabled={locked}
+                      aria-label={`${student.name} ${column.subject.name} ${column.part === "oral" ? "oral" : "written"}`}
+                      value={value}
+                      onChange={(e) => set(student.id, column.subject.id, column.part, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          document.getElementById(`m-${row + 1}-${col}`)?.focus();
+                        }
+                      }}
+                      id={`m-${row}-${col}`}
+                      className="text-right tabular-nums" />
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>

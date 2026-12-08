@@ -117,6 +117,12 @@ export class RecordingScoreDto {
   @Min(0)
   @Max(RULES.SCORE_MAX)
   score?: number | null;
+
+  @IsOptional()
+  @IsNumber(NUMBER_OPTS, { message: 'An oral mark must be a number with at most 2 decimal places' })
+  @Min(0)
+  @Max(RULES.SCORE_MAX)
+  oral?: number | null;
 }
 
 export class RecordingRatingDto {

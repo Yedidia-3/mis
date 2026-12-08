@@ -18,15 +18,15 @@ describe('mid-term bulletin', () => {
       ['MATHEMATIQUES', 60],
       ['ETUDES SOCIALES', 30],
       ['KINYARWANDA', 80],
-      ['ENGLISH', 80],
+      ['ENGLISH', 100],
       ['STE', 30],
-      ['FRANÇAIS', 80],
+      ['FRANÇAIS', 100],
     ]);
     expect(midtermCopy(2).subjects.find((s) => s.code === 'SRS')?.max).toBe(50);
     expect(midtermCopy(3).layout).toBe('english');
-    expect(midtermCopy(3).subjects.find((s) => s.code === 'FRANCAIS')?.max).toBe(60);
+    expect(midtermCopy(3).subjects.find((s) => s.code === 'FRANCAIS')?.max).toBe(100);
     expect(midtermCopy(3).level_value).toBe('LOWER');
-    expect(midtermCopy(5).subjects.find((s) => s.code === 'FRANCAIS')?.max).toBe(40);
+    expect(midtermCopy(5).subjects.find((s) => s.code === 'FRANCAIS')?.max).toBe(100);
     expect(midtermCopy(5).level_value).toBe('UPPER');
   });
 
@@ -43,7 +43,7 @@ describe('mid-term bulletin', () => {
     expect(lines[0].points).toEqual({ value: 48, max: 60, flags: [] });
     expect(lines[1].points.value).toBe(0);
     expect(lines[1].points.flags[0].code).toBe('missing_mark');
-    expect(sumLines(lines)).toEqual({ total: 48, max: 360, percentage: 13.33 });
+    expect(sumLines(lines)).toEqual({ total: 48, max: 400, percentage: 12 });
   });
 
   it('ranks equal totals on the same place', () => {

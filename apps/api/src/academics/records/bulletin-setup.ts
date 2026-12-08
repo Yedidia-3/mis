@@ -8,7 +8,12 @@ import {
  * from the workbooks. Subjects that are not on the bulletin (Creative Arts,
  * Sport, IT) keep a blank maximum so they are not asked for.
  */
+export async function ensureOralScoreColumn(db: DataSource): Promise<void> {
+  await db.query(`ALTER TABLE midterm_scores ADD COLUMN IF NOT EXISTS oral_score numeric(6,2)`);
+}
+
 export async function ensureBulletinSubjects(db: DataSource): Promise<void> {
+  await ensureOralScoreColumn(db);
   const levels: { id: number; name: string }[] = await db.query(`SELECT id, name FROM p_levels`);
   for (const level of levels) {
     const year = primaryYear(level.name);

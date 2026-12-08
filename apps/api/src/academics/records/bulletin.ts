@@ -15,13 +15,24 @@ export type BulletinCode = 'MATH' | 'SRS' | 'KINY' | 'ENGLISH' | 'SET' | 'FRANCA
 export const BULLETIN_ORDER: BulletinCode[] = ['MATH', 'SRS', 'KINY', 'ENGLISH', 'SET', 'FRANCAIS'];
 
 /** Points each subject is out of, taken from the mid-term workbooks. P6 uses the P4–P5 sheet. */
+/**
+ * English and French are one mid-term out of 100: a written paper out of 80
+ * and an oral out of 20. The end-of-term exam uses the same two columns.
+ */
+export const LANGUAGE_WRITTEN_MAX = 80;
+export const LANGUAGE_ORAL_MAX = 20;
+
+export function isLanguageSubject(code: string | null | undefined): boolean {
+  return code === 'ENGLISH' || code === 'FRANCAIS';
+}
+
 export const MIDTERM_MAXIMA: Record<number, Record<BulletinCode, number>> = {
-  1: { MATH: 60, SRS: 30, KINY: 80, ENGLISH: 80, SET: 30, FRANCAIS: 80 },
-  2: { MATH: 60, SRS: 50, KINY: 60, ENGLISH: 70, SET: 30, FRANCAIS: 70 },
-  3: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 60 },
-  4: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 40 },
-  5: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 40 },
-  6: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 40 },
+  1: { MATH: 60, SRS: 30, KINY: 80, ENGLISH: 100, SET: 30, FRANCAIS: 100 },
+  2: { MATH: 60, SRS: 50, KINY: 60, ENGLISH: 100, SET: 30, FRANCAIS: 100 },
+  3: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 100 },
+  4: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 100 },
+  5: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 100 },
+  6: { MATH: 100, SRS: 100, KINY: 100, ENGLISH: 100, SET: 100, FRANCAIS: 100 },
 };
 
 const FRENCH_NAMES: Record<BulletinCode, string> = {

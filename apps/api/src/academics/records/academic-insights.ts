@@ -5,6 +5,7 @@ import { BulletinCode, canonicalSubject, MIDTERM_MAXIMA, primaryYear } from './b
 import {
   AnalyseInput, Analysis, analyseMarks, emptyAnalysis, InsightMark, StandingBasis,
 } from './academic-analytics';
+import { ensureOralScoreColumn } from './bulletin-setup';
 import { ensureTermReportTables } from './term-tables';
 import { termReport } from './term-bulletin';
 
@@ -210,6 +211,7 @@ export async function buildAcademicInsights(
   if (!term) return blank(supervisor ? 'The whole school' : 'Your classes');
 
   await ensureTermReportTables(db);
+  await ensureOralScoreColumn(db);
   const classRows: any[] = await db.query(
     `SELECT c.id, c.name, c.teacher_id, pl.id AS p_level_id, pl.name AS p_level_name
      FROM classes c
@@ -369,7 +371,7 @@ async function loadMarks(
     [termIds, classIds],
   );
   const midRows: any[] = await db.query(
-    `SELECT term_id, class_id, subject_id, student_id, score FROM midterm_scores
+    `SELECT term_id, class_id, subject_id, student_id, score + COALESCE(oral_score, 0) AS score FROM midterm_scores
      WHERE term_id = ANY($1) AND class_id = ANY($2) AND score IS NOT NULL`,
     [termIds, classIds],
   );

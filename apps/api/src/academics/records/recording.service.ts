@@ -4,17 +4,24 @@ import { DataSource } from 'typeorm';
 import { User } from '../../entities/user.entity';
 import { NotificationsService } from '../../notifications/notifications.service';
 import {
-  BULLETIN_ORDER, BulletinCode, canonicalSubject, midtermCopy, NURSERY_AREAS, NURSERY_CODES,
+  BULLETIN_ORDER, BulletinCode, canonicalSubject, isLanguageSubject, LANGUAGE_ORAL_MAX, LANGUAGE_WRITTEN_MAX,
+  midtermCopy, NURSERY_AREAS, NURSERY_CODES,
   NURSERY_DECISIONS, NURSERY_RATINGS, NurseryDecision, NurseryRating, primaryYear,
 } from './bulletin';
-import { ensureBulletinSubjects } from './bulletin-setup';
+import { ensureBulletinSubjects, ensureOralScoreColumn } from './bulletin-setup';
+import { languageGroup, splitLanguageMark, suggestedTermTest } from './language-marks';
 import { bandOf } from './school-band';
 import { CONDUCT_MAX, termReport, TermOwner, VERDICTS } from './term-bulletin';
 import { ensureTermReportTables } from './term-tables';
 
 const SUPERVISORS = ['dean', 'principal', 'super_admin'];
 
-export interface RecordingScoreInput { student_id: number; subject_id: number; score?: number | null }
+export interface RecordingScoreInput {
+  student_id: number;
+  subject_id: number;
+  score?: number | null;
+  oral?: number | null;
+}
 export interface RecordingRatingInput { student_id: number; subject_code: string; rating?: NurseryRating | null }
 export interface RecordingTextInput { student_id: number; observation?: string | null }
 export interface RecordingDecisionInput { student_id: number; decision?: NurseryDecision | null }
@@ -131,8 +138,11 @@ export class RecordingService {
 
     await this.db.transaction(async (manager) => {
       if (sheet.mode === 'midterm') {
-        const allowed = new Map<number, number>(
-          sheet.subjects.map((s: { id: number; max: number }) => [s.id, Number(s.max)]),
+        const allowed = new Map<number, { max: number; written: number | null; oral: number | null }>(
+          sheet.subjects.map((s: { id: number; max: number; written_max?: number | null; oral_max?: number | null }) => [
+            s.id,
+            { max: Number(s.max), written: s.written_max ?? null, oral: s.oral_max ?? null },
+          ]),
         );
         const submitted = new Set(
           ((sheet as any).submissions ?? [])
@@ -141,29 +151,32 @@ export class RecordingService {
         );
         for (const entry of dto.scores ?? []) {
           onRoster(entry.student_id);
-          const max = allowed.get(entry.subject_id);
-          if (max === undefined) throw new ForbiddenException('That subject is not yours to record in this class');
+          const limits = allowed.get(entry.subject_id);
+          if (!limits) throw new ForbiddenException('That subject is not yours to record in this class');
           if (submitted.has(entry.subject_id)) {
             throw new BadRequestException('Those marks were submitted to the dean. Reopen the lesson before changing them.');
           }
-          if (entry.score === null || entry.score === undefined) {
+          const writtenMax = limits.written ?? limits.max;
+          const score = this.boundMark(entry.score, writtenMax, limits.written ? 'Written' : 'A mark');
+          const oral = limits.oral ? this.boundMark(entry.oral, limits.oral, 'Oral') : null;
+          if (score === null && oral !== null) {
+            throw new BadRequestException('Enter the written mark as well as the oral');
+          }
+          if (score === null && oral === null) {
             await manager.query(
               `DELETE FROM midterm_scores WHERE term_id = $1 AND student_id = $2 AND subject_id = $3`,
               [term.id, entry.student_id, entry.subject_id],
             );
             continue;
           }
-          if (entry.score < 0 || entry.score > max) {
-            throw new BadRequestException(`A mark must be between 0 and ${max}`);
-          }
-          const score = Math.round(entry.score * 100) / 100;
           await manager.query(
-            `INSERT INTO midterm_scores (class_id, subject_id, term_id, student_id, score, updated_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, now())
+            `INSERT INTO midterm_scores
+               (class_id, subject_id, term_id, student_id, score, oral_score, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now())
              ON CONFLICT (term_id, student_id, subject_id)
-             DO UPDATE SET score = EXCLUDED.score, class_id = EXCLUDED.class_id,
+             DO UPDATE SET score = EXCLUDED.score, oral_score = EXCLUDED.oral_score, class_id = EXCLUDED.class_id,
                updated_by = EXCLUDED.updated_by, updated_at = now()`,
-            [dto.class_id, entry.subject_id, term.id, entry.student_id, score, user.id],
+            [dto.class_id, entry.subject_id, term.id, entry.student_id, score, oral, user.id],
           );
         }
       } else {
@@ -256,16 +269,25 @@ export class RecordingService {
       throw new BadRequestException('This lesson was already submitted to the dean');
     }
 
-    const scores = new Map(
+    const scores = new Map<number, { score: number | null; oral: number | null }>(
       (sheet.scores ?? [])
         .filter((row: any) => row.subject_id === subjectId)
-        .map((row: any) => [row.student_id, row.score]),
+        .map((row: any) => [row.student_id, {
+          score: row.score === null || row.score === undefined ? null : Number(row.score),
+          oral: row.oral === null || row.oral === undefined ? null : Number(row.oral),
+        }]),
     );
-    const missing = sheet.students.filter((student: any) => !scores.has(student.id));
+    const needsOral = subject.oral_max != null;
+    const missing = sheet.students.filter((student: any) => {
+      const row = scores.get(student.id);
+      if (!row || row.score === null || row.score === undefined) return true;
+      return needsOral && (row.oral === null || row.oral === undefined);
+    });
     if (missing.length) {
       const names = missing.slice(0, 5).map((s: any) => s.name).join(', ');
+      const what = needsOral ? 'no written mark or oral' : 'no mark';
       throw new BadRequestException(
-        `${missing.length} pupil${missing.length === 1 ? ' has' : 's have'} no mark yet (${names}${missing.length > 5 ? ', …' : ''}). Enter every mark before submitting.`,
+        `${missing.length} pupil${missing.length === 1 ? ' has' : 's have'} ${what} yet (${names}${missing.length > 5 ? ', …' : ''}). Enter every mark before submitting.`,
       );
     }
 
@@ -291,33 +313,38 @@ export class RecordingService {
     if (sheet.term.status !== 'active') {
       throw new BadRequestException(`${sheet.term.name} is not open for submission`);
     }
-    const subject = sheet.subjects.find((s: any) => s.code === subjectCode);
+    const codes = languageGroup(subjectCode).filter((code) => sheet.subjects.some((s: any) => s.code === code));
+    const subject = sheet.subjects.find((s: any) => s.code === codes[0]);
     if (!subject) throw new ForbiddenException('That subject is not yours to submit on this report');
-    if (subject.submitted) {
+    if (codes.every((code) => sheet.subjects.find((s: any) => s.code === code)?.submitted)) {
       throw new BadRequestException('This subject was already submitted to the dean');
     }
-    const entered = new Map<number, { test: number | null; exam: number | null }>();
-    for (const row of sheet.marks ?? []) {
-      if (row.subject_code !== subjectCode) continue;
-      entered.set(row.student_id, { test: row.test, exam: row.exam });
+    for (const code of codes) {
+      const entered = new Map<number, { test: number | null; exam: number | null }>();
+      for (const row of sheet.marks ?? []) {
+        if (row.subject_code !== code || row.from_midterm) continue;
+        entered.set(row.student_id, { test: row.test, exam: row.exam });
+      }
+      const missing = sheet.students.filter((student: { id: number; name: string }) => {
+        const row = entered.get(student.id);
+        return !row || row.test === null || row.exam === null;
+      });
+      if (missing.length) {
+        const names = missing.slice(0, 5).map((s: any) => s.name).join(', ');
+        throw new BadRequestException(
+          `${missing.length} pupil${missing.length === 1 ? ' has' : 's have'} a blank mark (${names}${missing.length > 5 ? ', …' : ''}). Save the sheet before submitting.`,
+        );
+      }
     }
-    const missing = sheet.students.filter((student: { id: number; name: string }) => {
-      const row = entered.get(student.id);
-      return !row || row.test === null || row.exam === null;
-    });
-    if (missing.length) {
-      const names = missing.slice(0, 5).map((s: any) => s.name).join(', ');
-      throw new BadRequestException(
-        `${missing.length} pupil${missing.length === 1 ? ' has' : 's have'} no test or exam yet (${names}${missing.length > 5 ? ', …' : ''}). Enter both before submitting.`,
+    for (const code of codes) {
+      await this.db.query(
+        `INSERT INTO term_report_submissions (class_id, term_id, subject_code, submitted_by, submitted_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (class_id, term_id, subject_code)
+         DO UPDATE SET submitted_by = EXCLUDED.submitted_by, submitted_at = now()`,
+        [classId, termId, code, user.id],
       );
     }
-    await this.db.query(
-      `INSERT INTO term_report_submissions (class_id, term_id, subject_code, submitted_by, submitted_at)
-       VALUES ($1, $2, $3, $4, now())
-       ON CONFLICT (class_id, term_id, subject_code)
-       DO UPDATE SET submitted_by = EXCLUDED.submitted_by, submitted_at = now()`,
-      [classId, termId, subjectCode, user.id],
-    );
     await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'submitted', 'end-of-term');
     return this.sheet(user, classId, termId, 'end_of_term');
   }
@@ -331,13 +358,14 @@ export class RecordingService {
     if (sheet.term.status !== 'active') {
       throw new BadRequestException(`${sheet.term.name} is not open`);
     }
-    const subject = sheet.subjects.find((s: any) => s.code === subjectCode);
+    const codes = languageGroup(subjectCode).filter((code) => sheet.subjects.some((s: any) => s.code === code));
+    const subject = sheet.subjects.find((s: any) => s.code === codes[0]);
     if (!subject) throw new ForbiddenException('That subject is not yours on this report');
     const result = await this.db.query(
       `DELETE FROM term_report_submissions
-       WHERE class_id = $1 AND term_id = $2 AND subject_code = $3
+       WHERE class_id = $1 AND term_id = $2 AND subject_code = ANY($3)
        RETURNING id`,
-      [classId, termId, subjectCode],
+      [classId, termId, codes],
     );
     if (!result.length) throw new BadRequestException('Only a submitted subject can be reopened');
     await this.notifyDean(user, sheet.label, subject.name, sheet.term.name, 'reopened', 'end-of-term');
@@ -510,6 +538,7 @@ export class RecordingService {
 
   private async endTermSheet(user: User, cls: any, term: any, yearId: number) {
     await ensureTermReportTables(this.db);
+    await ensureOralScoreColumn(this.db);
     const year = primaryYear(cls.p_level_name);
     if (!year) throw new BadRequestException('This class does not have an end-of-term report');
     const copy = termReport(year);
@@ -542,6 +571,24 @@ export class RecordingService {
           [term.id, ids, codes],
         )
       : [];
+    const midtermRows: any[] = ids.length
+      ? await this.db.query(
+          `SELECT m.student_id, m.score, m.oral_score, s.code, s.name
+           FROM midterm_scores m
+           JOIN subjects s ON s.id = m.subject_id
+           WHERE m.term_id = $1 AND m.student_id = ANY($2)`,
+          [term.id, ids],
+        )
+      : [];
+    const midterm = new Map<string, { score: number | null; oral: number | null }>();
+    for (const row of midtermRows) {
+      const owner = canonicalSubject(row.code, row.name);
+      if (!owner) continue;
+      midterm.set(`${row.student_id}:${owner}`, {
+        score: row.score === null || row.score === undefined ? null : Number(row.score),
+        oral: row.oral_score === null || row.oral_score === undefined ? null : Number(row.oral_score),
+      });
+    }
     const notes: any[] = classTeacher && ids.length
       ? await this.db.query(
           `SELECT student_id, conduct, observation FROM term_report_notes
@@ -565,6 +612,36 @@ export class RecordingService {
       : [];
     const submittedCodes = new Set(submissions.map((row) => row.subject_code));
     const num = (v: any) => (v === null || v === undefined ? null : Number(v));
+    const stored = new Map<string, { test: number | null; exam: number | null }>();
+    for (const row of marks) {
+      stored.set(`${row.student_id}:${row.subject_code}`, { test: num(row.test), exam: num(row.exam) });
+    }
+    const seeded: { student_id: number; subject_code: string; test: number | null; exam: number | null; from_midterm: boolean }[] = [];
+    for (const student of students) {
+      for (const subject of subjects) {
+        const found = stored.get(`${student.id}:${subject.code}`);
+        const open = term.status === 'active' && !submittedCodes.has(subject.code);
+        let test = found?.test ?? null;
+        let fromMidterm = false;
+        if (test === null && open) {
+          const suggestion = suggestedTermTest(subject.code, subject.test, midterm.get(`${student.id}:${subject.owner}`));
+          if (suggestion !== null) {
+            test = suggestion;
+            fromMidterm = true;
+          }
+        }
+        if (found || fromMidterm) {
+          seeded.push({
+            student_id: student.id,
+            subject_code: subject.code,
+            test,
+            exam: found?.exam ?? null,
+            from_midterm: fromMidterm,
+          });
+        }
+      }
+    }
+    const roleOf = (code: string) => (code.endsWith('_GRAM') ? 'written' : code.endsWith('_ORAL') ? 'oral' : null);
     return {
       mode: 'endterm' as const,
       class_id: cls.id,
@@ -576,6 +653,7 @@ export class RecordingService {
       students,
       subjects: subjects.map((s) => ({
         code: s.code, name: s.name, test_max: s.test, exam_max: s.exam, core: s.core,
+        role: roleOf(s.code),
         submitted: submittedCodes.has(s.code),
       })),
       submissions: submissions.map((row) => ({
@@ -584,12 +662,7 @@ export class RecordingService {
         submitted_at: row.submitted_at,
         submitted_by: row.submitted_by,
       })),
-      marks: marks.map((r) => ({
-        student_id: r.student_id,
-        subject_code: r.subject_code,
-        test: num(r.test),
-        exam: num(r.exam),
-      })),
+      marks: seeded,
       conducts: notes.map((r) => ({
         student_id: r.student_id,
         conduct: num(r.conduct),
@@ -735,7 +808,7 @@ export class RecordingService {
     const students = await this.roster(cls.id);
     const scores: any[] = mine.length && students.length
       ? await this.db.query(
-          `SELECT student_id, subject_id, score FROM midterm_scores
+          `SELECT student_id, subject_id, score, oral_score FROM midterm_scores
            WHERE class_id = $1 AND term_id = $2 AND subject_id = ANY($3)`,
           [cls.id, term.id, mine.map((s) => s.id)],
         )
@@ -757,14 +830,31 @@ export class RecordingService {
       term,
       locked: term.status !== 'active',
       students,
-      subjects: mine.map((s) => ({
-        id: s.id,
-        code: s.canon,
-        name: copy.subjects.find((x) => x.code === s.canon)?.name ?? s.canon,
-        max: Number(copy.subjects.find((x) => x.code === s.canon)?.max ?? s.max),
-        submitted: submittedIds.has(s.id),
-      })),
-      scores: scores.map((r) => ({ student_id: r.student_id, subject_id: r.subject_id, score: Number(r.score) })),
+      subjects: mine.map((s) => {
+        const language = isLanguageSubject(s.canon);
+        return {
+          id: s.id,
+          code: s.canon,
+          name: copy.subjects.find((x) => x.code === s.canon)?.name ?? s.canon,
+          max: Number(copy.subjects.find((x) => x.code === s.canon)?.max ?? s.max),
+          written_max: language ? LANGUAGE_WRITTEN_MAX : null,
+          oral_max: language ? LANGUAGE_ORAL_MAX : null,
+          submitted: submittedIds.has(s.id),
+        };
+      }),
+      scores: scores.map((r) => {
+        const subject = mine.find((s) => s.id === r.subject_id);
+        const language = isLanguageSubject(subject?.canon);
+        const split = language
+          ? splitLanguageMark(r.score === null || r.score === undefined ? null : Number(r.score), r.oral_score === null || r.oral_score === undefined ? null : Number(r.oral_score))
+          : { written: Number(r.score), oral: null as number | null };
+        return {
+          student_id: r.student_id,
+          subject_id: r.subject_id,
+          score: split.written,
+          oral: split.oral,
+        };
+      }),
       submissions: submissions.map((row) => ({
         subject_id: Number(row.subject_id),
         status: 'submitted' as const,
