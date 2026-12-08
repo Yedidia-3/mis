@@ -1,6 +1,7 @@
 import {
   answerBestPerformers,
   answerFromRecords,
+  answerMostImproved,
   answerReading,
   answerStaysOnRecords,
   answerTopic,
@@ -53,8 +54,8 @@ describe('mbaza guards', () => {
       'Who is the best performer?',
     ].join(' ');
     const read = readQuestion(mixed);
-    expect('refusal' in read).toBe(false);
-    if ('refusal' in read) return;
+    expect('reading' in read).toBe(true);
+    if (!('reading' in read)) return;
     expect(read.reading.interests).toContain('best_performer');
     expect(read.reading.summary).toBe(true);
     expect(read.reading.declined).toEqual(expect.arrayContaining([
@@ -83,8 +84,8 @@ describe('mbaza guards', () => {
       'The pupils of P6C, though, are a chapter I have not been given to read.',
     ].join(' ');
     const read = readQuestion(passage);
-    expect('refusal' in read).toBe(false);
-    if ('refusal' in read) return;
+    expect('reading' in read).toBe(true);
+    if (!('reading' in read)) return;
     expect(read.reading.interests).toEqual(expect.arrayContaining(['best_performer', 'weakest_subject', 'class_averages']));
     expect(read.reading.declined).toEqual(expect.arrayContaining([
       'fees or payments',
@@ -113,8 +114,8 @@ describe('mbaza guards', () => {
     const buried = `${line.repeat(Math.ceil((QUESTION_LIMIT + 200) / line.length))} Who occupies the foremost place among the learners?`;
     expect(buried.length).toBeGreaterThan(QUESTION_LIMIT);
     const late = readQuestion(buried);
-    expect('refusal' in late).toBe(false);
-    if (!('refusal' in late)) {
+    expect('reading' in late).toBe(true);
+    if ('reading' in late) {
       expect(late.reading.clipped).toBe(true);
       expect(late.reading.interests).toContain('best_performer');
     }
@@ -152,7 +153,34 @@ describe('mbaza guards', () => {
     const allowed = screenQuestion('Which subject is weakest in Primary Five?');
     expect('text' in allowed && allowed.text).toContain('weakest');
     expect('refusal' in screenQuestion('Tell me a joke')).toBe(true);
-    expect('refusal' in screenQuestion('hi')).toBe(true);
+    expect('refusal' in screenQuestion('ok')).toBe(true);
+  });
+
+  it('answers a greeting in kind, and names who improved most', () => {
+    for (const line of ['hi', 'What up?', "Hey, how're you?", 'Bonjour', 'Murakoze']) {
+      const read = readQuestion(line);
+      expect('greeting' in read).toBe(true);
+      const answer = answerFromRecords(line, brief);
+      expect(answer).not.toContain('does not ask');
+      expect(answer.length).toBeGreaterThan(20);
+    }
+    expect(answerFromRecords("Hey, how're you?", brief)).toContain("I'm well");
+    expect(answerFromRecords('What up?', brief)).toContain("I'm here");
+    const improved = readQuestion('Who is most improved?');
+    expect('reading' in improved && improved.reading.interests).toEqual(['most_improved']);
+    expect(answerMostImproved({
+      scope: 'school',
+      term: 'Term 2',
+      previous: 'Term 1',
+      limited: false,
+      pupils: [
+        { name: 'Aline', class_label: 'P4A', previous: 60, current: 85, change: 25 },
+        { name: 'Eric', class_label: 'P5B', previous: 50, current: 62, change: 12 },
+      ],
+    })).toBe('On the school transcripts, Aline (P4A) improved the most, from 60% in Term 1 to 85% in Term 2, up 25 points. Also up: Eric (P5B) +12.');
+    expect(answerMostImproved({
+      scope: 'teacher', term: 'Term 1', previous: null, limited: true, pupils: [],
+    })).toContain('no earlier term');
   });
 
   it('answers menu topics from the records only', () => {

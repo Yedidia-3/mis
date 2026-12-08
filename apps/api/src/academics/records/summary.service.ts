@@ -8,6 +8,7 @@ import {
 import { ensureBulletinSubjects } from './bulletin-setup';
 import {
   answerBestPerformers,
+  answerMostImproved,
   answerReading,
   answerTopic,
   MbazaBrief,
@@ -219,14 +220,39 @@ export class SummaryService {
     if (chosen === 'best_performer') {
       return { answer: await this.bestPerformerAnswer(user, termId), ...meta };
     }
+    if (chosen === 'most_improved') {
+      return { answer: await this.mostImprovedAnswer(user, termId), ...meta };
+    }
     if (chosen) return { answer: answerTopic(chosen, brief), ...meta };
 
     const read = readQuestion(question ?? '');
+    if ('greeting' in read) return { answer: read.greeting, ...meta };
     if ('refusal' in read) return { answer: read.refusal, ...meta };
     const best = read.reading.interests.includes('best_performer')
       ? await this.bestPerformerAnswer(user, termId)
       : null;
-    return { answer: answerReading(read.reading, brief, best), ...meta };
+    const improved = read.reading.interests.includes('most_improved')
+      ? await this.mostImprovedAnswer(user, termId)
+      : null;
+    return { answer: answerReading(read.reading, brief, best, improved), ...meta };
+  }
+
+  /** Compared with the previous term, from the caller's own transcripts. */
+  private async mostImprovedAnswer(user: User, termId?: number): Promise<string> {
+    const insights = await buildAcademicInsights(this.db, user, { termId });
+    return answerMostImproved({
+      scope: insights.scope,
+      term: insights.term?.name ?? '',
+      previous: insights.terms_compared?.from.name ?? null,
+      limited: insights.limited,
+      pupils: insights.improved.slice(0, 5).map((pupil) => ({
+        name: pupil.name,
+        class_label: pupil.class_label,
+        previous: pupil.previous,
+        current: pupil.current,
+        change: pupil.change,
+      })),
+    });
   }
 
   /** Ranked from the caller's own transcripts. The model never supplies the name. */

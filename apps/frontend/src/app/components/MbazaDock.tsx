@@ -9,6 +9,7 @@ const PASSAGE_LIMIT = 60000;
 
 const TOPICS = [
   { id: "best_performer", title: "Best performer" },
+  { id: "most_improved", title: "Most improved" },
   { id: "weakest_subject", title: "Weakest subject" },
   { id: "strongest_subject", title: "Strongest subject" },
   { id: "class_averages", title: "Class averages" },
@@ -79,7 +80,7 @@ export function MbazaDock({ role }: { role: string }) {
 
   const send = () => {
     const question = draft.trim();
-    if (question.length < 3 || asking) return;
+    if (question.length < 2 || asking) return;
     setDraft("");
     void ask({ question }, question);
   };
@@ -214,7 +215,7 @@ export function MbazaDock({ role }: { role: string }) {
                 </p>
                 <button
                   type="submit"
-                  disabled={asking || draft.trim().length < 3}
+                  disabled={asking || draft.trim().length < 2}
                   aria-label="Send"
                   className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-white disabled:opacity-40"
                   style={{ backgroundColor: "var(--navy-blue)" }}

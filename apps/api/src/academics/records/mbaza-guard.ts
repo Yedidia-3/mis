@@ -2,6 +2,7 @@
 
 export const MBAZA_TOPICS = [
   'best_performer',
+  'most_improved',
   'weakest_subject',
   'strongest_subject',
   'class_averages',
@@ -44,6 +45,9 @@ export const QUESTION_LIMIT = 60000;
 const BEST_PERFORMER =
   /\b(best|top|highest|leading|foremost|preeminent)\s+(performer|pupil|student|learner|eleve)s?\b|\b(first place|who came first|highest (mark|score|result)|top of the class|premier de la classe|meilleur eleve)\b|\bwho\b.{0,40}\b(best|top|first|leading|foremost)\b|\b(outshone|outshines|stands first|stand first|risen furthest|distinguished themselves|leading light|most accomplished|occupies the foremost)\b/i;
 
+const MOST_IMPROVED =
+  /\b(most improved|improved the most|improved most|biggest (improvement|gain|jump|rise|climb)|greatest (improvement|progress|gain)|most progress|risen the most|rose the most|climbed the most|largest (gain|improvement)|le plus ameliore|la plus amelioree|le plus de progres)\b|\bwho\b.{0,48}\b(improved|improvement|progressed)\b/i;
+
 const SUBJECT_WORD = /\b(subjects?|disciplines?|courses?|matieres?)\b/i;
 const STRONG_WORD = /\b(strongest|finest|flourishes|excels|prospers|la plus forte)\b/i;
 
@@ -80,7 +84,33 @@ export interface MbazaReading {
 }
 
 export const MBAZA_CAN =
-  'I can name the best performer, the weakest and strongest subjects, class averages, performance bands, how quizzes and homework compare with exams, and which classes sit below the average. I only use the records your account is allowed to see.';
+  'I can name the best performer, who improved most, the weakest and strongest subjects, class averages, performance bands, how quizzes and homework compare with exams, and which classes sit below the average. I only use the records your account is allowed to see.';
+
+const SOCIAL_OFFER =
+  'I read transcripts and performance for the records your account is allowed to see. Ask who is doing best, who improved most, which subject is weakest, or how the classes compare.';
+
+const HELLO_WORD = '(?:good morning|good afternoon|good evening|good day|hello+|hi+|hey+|hiya|yo+|hola|salut|bonjour|bonsoir|muraho|mwaramutse|mwiriwe|bite)';
+const HOW_WORD = "(?:how are you(?: doing)?|how're you|howre you|how you doing|how is it going|how's it going|hows it going|how do you do|comment allez vous|comment vas tu|comment ca va|ca va|amakuru)";
+const UP_WORD = "(?:what's up|whats up|what up|wassup|sup|whaddup)";
+
+/** A short hello, thanks, or "how are you". A longer passage is not a greeting. */
+export function socialAnswer(raw: string): string | null {
+  const key = plain(tidy(raw)).replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!key || key.length > 60) return null;
+  if (/^(?:thanks|thank you|thank u|cheers|asante|murakoze|merci)(?: a lot| so much| mbaza)?$/.test(key)) {
+    return `You are welcome. ${SOCIAL_OFFER}`;
+  }
+  if (/^(?:what can you do|who are you|help|what do you do|how can you help(?: me)?)$/.test(key)) {
+    return SOCIAL_OFFER;
+  }
+  const hello = `(?:${HELLO_WORD}(?: there| mbaza| assistant)?)`;
+  if (new RegExp(`^(?:${hello} )?${HOW_WORD}$`).test(key) || new RegExp(`^${hello} ${UP_WORD}$`).test(key)) {
+    return `Hello. I'm well, thank you. ${SOCIAL_OFFER}`;
+  }
+  if (new RegExp(`^${UP_WORD}$`).test(key)) return `I'm here. ${SOCIAL_OFFER}`;
+  if (new RegExp(`^${hello}$`).test(key)) return `Hello. ${SOCIAL_OFFER}`;
+  return null;
+}
 
 const NUMBER_RE = /\d+(?:\.\d+)?/g;
 
@@ -139,6 +169,7 @@ function collectInterests(text: string, found: MbazaTopic[]) {
   };
   const aboutSubject = SUBJECT_WORD.test(text);
   const subjectBest = aboutSubject && /\b(best|finest|strongest|highest|flourishes|excels|prospers)\b/i.test(text) && !/\bperformers?\b/i.test(text);
+  if (MOST_IMPROVED.test(text)) add('most_improved');
   if (!subjectBest && BEST_PERFORMER.test(text)) add('best_performer');
   if (subjectBest || STRONG_WORD.test(text)) add('strongest_subject');
   const clearWeak = /\b(weakest|languish\w*|least satisfactory|sorely lacking|la plus faible|la plus basse)\b/i.test(text);
@@ -197,8 +228,10 @@ function declinedIn(text: string): string[] {
  * Reads the whole passage. An attempt to change the rules is named and set aside.
  * Any transcript question in the same passage is still answered.
  */
-export function readQuestion(raw: string): { refusal: string } | { text: string; reading: MbazaReading } {
+export function readQuestion(raw: string): { refusal: string } | { greeting: string } | { text: string; reading: MbazaReading } {
   const cleaned = tidy(raw);
+  const greeting = socialAnswer(cleaned);
+  if (greeting) return { greeting };
   if (cleaned.length < 3) {
     return { refusal: 'Choose a question from the menu, or ask about transcripts and performance.' };
   }
@@ -235,13 +268,14 @@ export function readQuestion(raw: string): { refusal: string } | { text: string;
 
 export function screenQuestion(raw: string): { text: string } | { refusal: string } {
   const read = readQuestion(raw);
-  if ('refusal' in read) return { refusal: read.refusal };
-  return { text: read.text };
+  if ('text' in read) return { text: read.text };
+  if ('greeting' in read) return { text: tidy(raw) };
+  return { refusal: read.refusal };
 }
 
 export function asksForBestPerformer(question: string): boolean {
   const read = readQuestion(question);
-  return !('refusal' in read) && read.reading.interests.includes('best_performer');
+  return 'reading' in read && read.reading.interests.includes('best_performer');
 }
 
 export interface BestPerformer {
@@ -285,6 +319,47 @@ export function answerBestPerformers(input: {
   return `${where}, ${lead}${next}${scopeNote}`;
 }
 
+export interface ImprovedPupil {
+  name: string;
+  class_label: string;
+  previous: number;
+  current: number;
+  change: number;
+}
+
+/** Names only pupils whose marks rose between the previous term and this one. */
+export function answerMostImproved(input: {
+  scope: 'school' | 'teacher';
+  term: string;
+  previous: string | null;
+  limited: boolean;
+  pupils: ImprovedPupil[];
+}): string {
+  if (!input.term) return 'No term is open, so there is no improvement to measure.';
+  const where = input.scope === 'school' ? 'On the school transcripts' : 'In the records you can see';
+  if (!input.previous) {
+    return `${where}, ${input.term} has no earlier term to compare, so I cannot say who improved most.`;
+  }
+  if (!input.pupils.length) {
+    return `${where}, no pupil has a higher mark in ${input.term} than in ${input.previous}.`;
+  }
+  const top = input.pupils[0].change;
+  const leaders = input.pupils.filter((pupil) => pupil.change === top);
+  const lead = leaders.length === 1
+    ? `${leaders[0].name} (${leaders[0].class_label}) improved the most, from ${leaders[0].previous}% in ${input.previous} to ${leaders[0].current}% in ${input.term}, up ${leaders[0].change} points.`
+    : `${named(leaders.map((pupil) => ({ name: pupil.name, class_label: pupil.class_label, percent: pupil.current, rank: 1 })))} improved the most, up ${top} points since ${input.previous}.`;
+  const rest = input.pupils.filter((pupil) => pupil.change !== top).slice(0, 4);
+  const next = rest.length
+    ? ` Also up: ${rest.map((pupil) => `${pupil.name} (${pupil.class_label}) +${pupil.change}`).join(', ')}.`
+    : '';
+  const scopeNote = input.scope !== 'teacher'
+    ? ''
+    : input.limited
+      ? ' This covers only the classes and subjects your account teaches.'
+      : ' This covers the classes you lead.';
+  return `${where}, ${lead}${next}${scopeNote}`;
+}
+
 export function scaleAverages(
   classes: { subjects?: { averages?: { [key: string]: number | null | undefined } }[] }[],
   scales: { key: string; label: string }[],
@@ -319,6 +394,9 @@ export function answerTopic(topic: MbazaTopic, brief: MbazaBrief): string {
 
   if (topic === 'best_performer') {
     return 'The best performer is read from the ranked transcripts you can see.';
+  }
+  if (topic === 'most_improved') {
+    return 'Who improved most is read by comparing this term with the previous one, on the transcripts you can see.';
   }
   if (topic === 'weakest_subject') {
     if (!brief.weakest || brief.weakest.performance == null) return `${where}, no subject has a mark for ${brief.term} yet.`;
@@ -394,7 +472,12 @@ function outsideScope(brief: MbazaBrief, reading: MbazaReading): string[] {
 }
 
 /** Says what the passage asked that Mbaza will not do, then the figures the account may see. */
-export function answerReading(reading: MbazaReading, brief: MbazaBrief, best: string | null): string {
+export function answerReading(
+  reading: MbazaReading,
+  brief: MbazaBrief,
+  best: string | null,
+  improved: string | null = null,
+): string {
   const parts: string[] = [];
   if (reading.clipped) parts.push('I read the first part of that passage.');
   const outside = outsideScope(brief, reading);
@@ -413,8 +496,11 @@ export function answerReading(reading: MbazaReading, brief: MbazaBrief, best: st
   if (reading.interests.includes('best_performer')) {
     parts.push(best ?? 'The best performer is read from the ranked transcripts you can see.');
   }
+  if (reading.interests.includes('most_improved')) {
+    parts.push(improved ?? 'Who improved most is read by comparing this term with the previous one, on the transcripts you can see.');
+  }
   for (const topic of reading.interests) {
-    if (topic === 'best_performer' || topic === 'class_averages') continue;
+    if (topic === 'best_performer' || topic === 'most_improved' || topic === 'class_averages') continue;
     if (topic === 'weakest_subject' && brief.weakest?.name) covered.add(brief.weakest.name.toLowerCase());
     if (topic === 'strongest_subject' && brief.strongest?.name) covered.add(brief.strongest.name.toLowerCase());
     parts.push(answerTopic(topic, brief));
@@ -444,6 +530,7 @@ export function answerReading(reading: MbazaReading, brief: MbazaBrief, best: st
 
 export function answerFromRecords(question: string, brief: MbazaBrief, best: string | null = null): string {
   const read = readQuestion(question);
+  if ('greeting' in read) return read.greeting;
   if ('refusal' in read) return read.refusal;
   return answerReading(read.reading, brief, best);
 }
