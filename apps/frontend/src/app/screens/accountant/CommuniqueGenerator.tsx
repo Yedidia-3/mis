@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { FileText, Download, CheckSquare, Loader2, Printer, RotateCcw } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
@@ -106,6 +106,7 @@ interface StudentReminder {
   key: string;
   name: string;
   className: string;
+  levelName: string;
   services: ServiceDue[];
 }
 
@@ -150,7 +151,14 @@ function groupStudents(rows: ExpiringEnrollment[]): StudentReminder[] {
         halfWay: name === "Transport" && items.some((item) => item.half_way === true),
       };
     });
-    return { key, name: group[0].student?.name ?? "—", className: getClassName(group[0]), services };
+    const first = group[0];
+    return {
+      key,
+      name: first.student?.name ?? "—",
+      className: getClassName(first),
+      levelName: first.student?.current_class?.p_level?.name ?? "",
+      services,
+    };
   });
 }
 
@@ -192,6 +200,14 @@ function getClassName(e: ExpiringEnrollment): string {
   return `${e.student.current_class.p_level?.name ?? ''}${e.student.current_class.name}`;
 }
 
+function byLabel(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+function studentDue(student: StudentReminder): number {
+  return student.services.reduce((sum, service) => sum + (service.amount ?? 0), 0);
+}
+
 function rowKey(e: ExpiringEnrollment): string {
   return e.row_key || `${e.id}:${e.meal_type ?? "row"}`;
 }
@@ -223,6 +239,8 @@ export function CommuniqueGenerator() {
   const [students, setStudents] = useState<StudentReminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterDays, setFilterDays] = useState<string>("3");
+  const [levelFilter, setLevelFilter] = useState("all");
+  const [classFilter, setClassFilter] = useState("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [currentStep, setCurrentStep] = useState<"select" | "compose">("select");
   const [template, setTemplate] = useState<string>(() => {
@@ -252,8 +270,40 @@ export function CommuniqueGenerator() {
   useEffect(() => { load(+filterDays); }, [filterDays]);
   useEffect(() => { localStorage.setItem(TEMPLATE_KEY, template); }, [template]);
 
-  const handleSelectAll = (checked: boolean) =>
-    setSelected(checked ? new Set(students.map((student) => student.key)) : new Set());
+  const levels = useMemo(
+    () => [...new Set(students.map((student) => student.levelName).filter(Boolean))].sort(byLabel),
+    [students],
+  );
+  const classes = useMemo(() => {
+    const pool = levelFilter === "all" ? students : students.filter((student) => student.levelName === levelFilter);
+    return [...new Set(pool.map((student) => student.className).filter((name) => name && name !== "—"))].sort(byLabel);
+  }, [students, levelFilter]);
+  const visible = useMemo(() => students.filter((student) => {
+    if (levelFilter !== "all" && student.levelName !== levelFilter) return false;
+    if (classFilter !== "all" && student.className !== classFilter) return false;
+    return true;
+  }), [students, levelFilter, classFilter]);
+  const visibleSelected = visible.filter((student) => selected.has(student.key)).length;
+  const visibleDue = visible.reduce((sum, student) => sum + studentDue(student), 0);
+  const allVisibleSelected = visible.length > 0 && visibleSelected === visible.length;
+  const narrowed = levelFilter !== "all" || classFilter !== "all";
+
+  const chooseLevel = (value: string) => {
+    setLevelFilter(value);
+    if (value !== "all" && classFilter !== "all") {
+      const stillThere = students.some((student) => student.levelName === value && student.className === classFilter);
+      if (!stillThere) setClassFilter("all");
+    }
+  };
+
+  const handleSelectVisible = (checked: boolean) => {
+    const next = new Set(selected);
+    for (const student of visible) {
+      if (checked) next.add(student.key);
+      else next.delete(student.key);
+    }
+    setSelected(next);
+  };
 
   const handleSelect = (key: string, checked: boolean) => {
     const next = new Set(selected);
@@ -359,7 +409,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Each pupil is listed once, with every service they owe on that same line: Breakfast, Lunch, Transport. They start selected. A month left closed is not charged. Continue sits above the list.
+          Each pupil is listed once, with every service they owe on that same line: Breakfast, Lunch, Transport. Filter by level or class to check one class, then continue. A month left closed is not charged.
         </p>
       </div>
 
@@ -392,14 +442,30 @@ export function CommuniqueGenerator() {
       {currentStep === "select" && (
         <Card style={{ borderColor: "var(--border)" }}>
           <CardHeader>
-            <div className="flex items-center justify-between flex-wrap gap-3">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <CardTitle>Reminders</CardTitle>
-              <Select value={filterDays} onValueChange={setFilterDays}>
-                <SelectTrigger className="w-52 h-10"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {FILTER_OPTIONS.map(o => <SelectItem key={o.days} value={String(o.days)}>{o.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Select value={levels.includes(levelFilter) ? levelFilter : "all"} onValueChange={chooseLevel}>
+                  <SelectTrigger className="w-full sm:w-40 h-10 bg-white" aria-label="P-level"><SelectValue placeholder="P-level" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All levels</SelectItem>
+                    {levels.map((level) => <SelectItem key={level} value={level}>{level}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={classes.includes(classFilter) ? classFilter : "all"} onValueChange={setClassFilter}>
+                  <SelectTrigger className="w-full sm:w-40 h-10 bg-white" aria-label="Class"><SelectValue placeholder="Class" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All classes</SelectItem>
+                    {classes.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={filterDays} onValueChange={setFilterDays}>
+                  <SelectTrigger className="w-full sm:w-52 h-10 bg-white" aria-label="Expiry window"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {FILTER_OPTIONS.map(o => <SelectItem key={o.days} value={String(o.days)}>{o.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </CardHeader>
           <CardContent>
@@ -407,15 +473,18 @@ export function CommuniqueGenerator() {
               <div className="sticky top-0 z-20 -mx-6 px-6 py-3 mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b bg-white"
                 style={{ borderColor: "var(--border)" }}>
                 <div className="flex items-center gap-3">
-                  <Checkbox checked={selected.size === students.length}
-                    onCheckedChange={handleSelectAll}
-                    aria-label="Select every pupil who is due" />
+                  <Checkbox checked={allVisibleSelected}
+                    onCheckedChange={(checked) => handleSelectVisible(checked === true)}
+                    aria-label={narrowed ? "Select every pupil in this class" : "Select every pupil who is due"} />
                   <div>
                     <p className="font-medium" style={{ color: "var(--dark-gray)" }}>
-                      {selectedCount} of {students.length} selected
+                      {visibleSelected} of {visible.length} shown
+                      {narrowed ? ` · ${selectedCount} selected in all` : " selected"}
                     </p>
                     <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
-                      Everyone listed is due. They start selected.
+                      {narrowed
+                        ? `${classFilter !== "all" ? classFilter : levelFilter} · ${visible.length} pupil${visible.length === 1 ? "" : "s"} · ${rwf(visibleDue)} due in this list.`
+                        : "Everyone listed is due. They start selected. Choose a level or a class to check one class."}
                     </p>
                   </div>
                 </div>
@@ -437,6 +506,14 @@ export function CommuniqueGenerator() {
                   Nothing is expiring in this window, and every P1 pupil has paid breakfast.
                 </p>
               </div>
+            ) : visible.length === 0 ? (
+              <div className="text-center py-12">
+                <FileText size={48} className="mx-auto mb-3" style={{ color: "var(--mid-gray)" }} />
+                <p className="text-lg font-semibold" style={{ color: "var(--dark-gray)" }}>Nothing due in this class</p>
+                <p className="text-sm mt-2" style={{ color: "var(--mid-gray)" }}>
+                  {classFilter !== "all" ? classFilter : levelFilter} has no reminder in this window. Choose another class, or all classes.
+                </p>
+              </div>
             ) : (
               <>
                 <div className="border rounded-lg overflow-x-auto" style={{ borderColor: "var(--border)" }}>
@@ -444,8 +521,8 @@ export function CommuniqueGenerator() {
                     <TableHeader style={{ backgroundColor: "var(--navy-blue)" }}>
                       <TableRow>
                         <TableHead className="text-white w-12">
-                          <Checkbox checked={students.length > 0 && selected.size === students.length}
-                            onCheckedChange={handleSelectAll} />
+                          <Checkbox checked={allVisibleSelected}
+                            onCheckedChange={(checked) => handleSelectVisible(checked === true)} />
                         </TableHead>
                         <TableHead className="text-white">Student</TableHead>
                         <TableHead className="text-white">Class</TableHead>
@@ -453,7 +530,7 @@ export function CommuniqueGenerator() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {students.map((student, index) => (
+                      {visible.map((student, index) => (
                         <TableRow key={student.key} style={{ backgroundColor: index % 2 === 0 ? "#FFFFFF" : "var(--light-gray)" }}>
                           <TableCell>
                             <Checkbox checked={selected.has(student.key)}
