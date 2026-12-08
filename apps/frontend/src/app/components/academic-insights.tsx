@@ -89,6 +89,53 @@ interface Insights {
     by_course: Slice[];
   } | null;
   year: { name: string; average: number; learners: number }[];
+  mark_book: MarkBook;
+}
+
+interface PassPicture { pupils: number; passed: number; failed: number; pass_rate: number | null }
+interface VerdictRow {
+  pupil_id: number; name: string; class_label: string;
+  previous: number | null; current: number;
+  previous_verdict: "Pass" | "Fail" | null; verdict: "Pass" | "Fail";
+  change: number | null; movement: "Improved" | "Declined" | "No change" | null;
+  subjects: { key: string; name: string; previous: number | null; current: number | null; change: number | null }[];
+}
+interface SubjectSheetRow {
+  key: string; name: string;
+  from_average: number | null; to_average: number | null; average_change: number | null;
+  movement: "Improved" | "Declined" | "No change" | null;
+  from_pass_rate: number | null; to_pass_rate: number | null; pass_rate_change: number | null;
+  to_passed: number; to_pupils: number;
+}
+interface LevelSheetRow {
+  level: string; label: string;
+  from_average: number | null; to_average: number | null; average_change: number | null;
+  movement: "Improved" | "Declined" | "No change" | null;
+  to_passed: number; to_failed: number; to_pupils: number;
+  from_pass_rate: number | null; to_pass_rate: number | null; pass_rate_change: number | null;
+}
+interface ClassSheetRow {
+  class_id: number; label: string;
+  from_average: number | null; to_average: number | null; average_change: number | null;
+  movement: "Improved" | "Declined" | "No change" | null;
+  to_pass_rate: number | null; to_passed: number; to_pupils: number;
+  subjects: { key: string; name: string; from: number | null; to: number | null; change: number | null }[];
+}
+interface MarkBook {
+  pass_mark: number;
+  current: PassPicture;
+  previous: PassPicture | null;
+  previous_name: string | null;
+  current_name: string;
+  pass_rate_change: number | null;
+  newly_passed: number;
+  newly_failed: number;
+  rising: VerdictRow[];
+  falling: VerdictRow[];
+  subjects: SubjectSheetRow[];
+  levels: LevelSheetRow[];
+  classes: ClassSheetRow[];
+  roster: VerdictRow[];
 }
 
 function pct(value: number | null | undefined) {
@@ -270,6 +317,7 @@ export function AcademicInsights({ termId }: { termId: string }) {
       {data.headline.learners > 0 && (
         <div className="flex flex-wrap gap-2">
           {[
+            ["markbook", "Mark book"],
             ["best", "Best"],
             ["places", "Places"],
             ["improved", "Improved"],
@@ -289,6 +337,10 @@ export function AcademicInsights({ termId }: { termId: string }) {
           ))}
         </div>
       )}
+
+      {data.headline.learners > 0 && data.mark_book ? (
+        <MarkBookView book={data.mark_book} showRoster={data.mark_book.classes.length < 2} showClass={showClass} />
+      ) : null}
 
       <Panel id="best" title="Best performers" note="The highest percentages in this group. A shared percentage shares the place.">
         {data.best.length === 0 ? <Empty>No pupil has a mark in this group yet.</Empty> : (
@@ -519,6 +571,182 @@ function ChangeList({ title, rows, empty, showClass }: { title: string; rows: Ch
             ))}
           </tbody>
         </table>
+      )}
+    </div>
+  );
+}
+
+function movementTone(movement: string | null) {
+  if (movement === "Improved") return "var(--success-green)";
+  if (movement === "Declined") return "var(--danger-red)";
+  return "var(--mid-gray)";
+}
+
+function MarkBookView({ book, showRoster, showClass }: { book: MarkBook; showRoster: boolean; showClass: boolean }) {
+  const earlier = book.previous_name ?? "Previous term";
+  const chartRows = book.subjects.filter((subject) => subject.from_average != null || subject.to_average != null);
+  return (
+    <Panel
+      id="markbook"
+      title="Mark book: one term against the last"
+      note={`A pupil passes at ${book.pass_mark}% or above, the same line as the Term 1 and Term 2 mark book. Every pupil with a mark is counted once. The school figure is not an average of the class averages.`}
+    >
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat label={`${book.current_name} pass rate`} value={pct(book.current.pass_rate)} detail={`${book.current.passed} passed · ${book.current.failed} failed`} />
+        <Stat label={book.previous ? `${earlier} pass rate` : "Previous pass rate"} value={pct(book.previous?.pass_rate)} />
+        <Stat label="Pass rate change" value={signed(book.pass_rate_change)} tone={changeColor(book.pass_rate_change)} />
+        <Stat label="Crossed the line" value={`${book.newly_passed} up · ${book.newly_failed} down`} detail="Fail to pass, and pass to fail" />
+      </div>
+
+      {(book.rising.length > 0 || book.falling.length > 0) && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <NameList title="Onto the pass list" rows={book.rising} empty="Nobody crossed from fail to pass." showClass={showClass} />
+          <NameList title="Below the pass list" rows={book.falling} empty="Nobody dropped from pass to fail." showClass={showClass} />
+        </div>
+      )}
+
+      {chartRows.length > 0 && book.previous_name && (
+        <ChartFrame height={Math.max(260, chartRows.length * 42)}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartRows} layout="vertical" margin={{ left: 8, right: 16, top: 8 }}>
+              <CartesianGrid horizontal={false} stroke="var(--border)" />
+              <XAxis type="number" domain={[0, 100]} tickLine={false} axisLine={false} unit="%" />
+              <YAxis type="category" dataKey="name" width={120} tickLine={false} axisLine={false} />
+              <Tooltip content={<Tip />} />
+              <Legend />
+              <Bar dataKey="from_average" name={earlier} fill={GOLD} radius={3} barSize={10} />
+              <Bar dataKey="to_average" name={book.current_name} fill={NAVY} radius={3} barSize={10} />
+            </BarChart>
+          </ResponsiveContainer>
+        </ChartFrame>
+      )}
+
+      {book.subjects.length > 0 && (
+        <Table headers={["Subject", earlier, book.current_name, "Change", "Pass rate then", "Pass rate now", "Pass-rate change"]}>
+          {book.subjects.map((subject) => (
+            <Row key={subject.key}>
+              <td className={`${cell} font-medium`} style={{ color: "var(--dark-gray)" }}>{subject.name}</td>
+              <td className={num}>{pct(subject.from_average)}</td>
+              <td className={num}>{pct(subject.to_average)}</td>
+              <td className={`${num} font-semibold`} style={{ color: movementTone(subject.movement) }}>
+                {subject.movement ? `${signed(subject.average_change)} · ${subject.movement}` : "—"}
+              </td>
+              <td className={num}>{pct(subject.from_pass_rate)}</td>
+              <td className={num}>{pct(subject.to_pass_rate)}</td>
+              <td className={`${num} font-semibold`} style={{ color: changeColor(subject.pass_rate_change) }}>{signed(subject.pass_rate_change)}</td>
+            </Row>
+          ))}
+        </Table>
+      )}
+
+      {book.levels.length > 0 && (
+        <Table headers={["Level", "Pupils", earlier, book.current_name, "Change", "Passed", "Failed", "Pass rate"]}>
+          {book.levels.map((level) => (
+            <Row key={level.level}>
+              <td className={`${cell} font-medium`} style={{ color: "var(--dark-gray)" }}>{level.label}</td>
+              <td className={num}>{level.to_pupils}</td>
+              <td className={num}>{pct(level.from_average)}</td>
+              <td className={num}>{pct(level.to_average)}</td>
+              <td className={`${num} font-semibold`} style={{ color: movementTone(level.movement) }}>
+                {level.movement ? `${signed(level.average_change)} · ${level.movement}` : "—"}
+              </td>
+              <td className={num}>{level.to_passed}</td>
+              <td className={num}>{level.to_failed}</td>
+              <td className={num}>{pct(level.to_pass_rate)}</td>
+            </Row>
+          ))}
+        </Table>
+      )}
+
+      {book.classes.length > 0 && (
+        <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
+          <table className="w-full text-sm min-w-[880px]">
+            <thead>
+              <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
+                <th className="text-left px-3 py-3 font-medium">Class</th>
+                <th className="text-right px-3 py-3 font-medium">Average</th>
+                <th className="text-right px-3 py-3 font-medium">Change</th>
+                <th className="text-right px-3 py-3 font-medium">Pass rate</th>
+                {book.classes[0].subjects.map((subject) => (
+                  <th key={subject.key} className="text-right px-3 py-3 font-medium">{subject.name}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {book.classes.map((row) => (
+                <Row key={row.class_id}>
+                  <td className={`${cell} font-medium`} style={{ color: "var(--dark-gray)" }}>{row.label}</td>
+                  <td className={num}>{pct(row.to_average)}</td>
+                  <td className={`${num} font-semibold`} style={{ color: movementTone(row.movement) }}>{row.movement ? signed(row.average_change) : "—"}</td>
+                  <td className={num}>{row.to_pupils ? `${row.to_passed}/${row.to_pupils}` : "—"}</td>
+                  {row.subjects.map((subject) => (
+                    <td key={subject.key} className={num}>
+                      <div>{pct(subject.to)}</div>
+                      {subject.change != null && (
+                        <div className="text-xs" style={{ color: changeColor(subject.change) }}>{signed(subject.change)}</div>
+                      )}
+                    </td>
+                  ))}
+                </Row>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {showRoster && book.roster.length > 0 && (
+        <div className="max-h-[28rem] overflow-y-auto rounded-2xl">
+          <Table headers={[
+            "Pupil",
+            ...(showClass ? ["Class"] : []),
+            earlier,
+            book.current_name,
+            "Then",
+            "Now",
+            "Change",
+            ...(book.roster[0].subjects ?? []).map((subject) => subject.name),
+          ]}>
+            {book.roster.map((pupil) => (
+              <Row key={pupil.pupil_id}>
+                <td className={`${cell} font-medium`} style={{ color: "var(--dark-gray)" }}>{pupil.name}</td>
+                {showClass && <td className={cell}>{pupil.class_label}</td>}
+                <td className={num}>{pct(pupil.previous)}</td>
+                <td className={num}>{pct(pupil.current)}</td>
+                <td className={num}>{pupil.previous_verdict ?? "—"}</td>
+                <td className={`${num} font-semibold`} style={{ color: pupil.verdict === "Pass" ? "var(--success-green)" : "var(--danger-red)" }}>{pupil.verdict}</td>
+                <td className={`${num} font-semibold`} style={{ color: movementTone(pupil.movement) }}>
+                  {pupil.movement ? `${signed(pupil.change)} · ${pupil.movement}` : "—"}
+                </td>
+                {(pupil.subjects ?? []).map((subject) => (
+                  <td key={subject.key} className={num}>
+                    <div>{pct(subject.current)}</div>
+                    {subject.change != null && <div className="text-xs" style={{ color: changeColor(subject.change) }}>{signed(subject.change)}</div>}
+                  </td>
+                ))}
+              </Row>
+            ))}
+          </Table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function NameList({ title, rows, empty, showClass }: { title: string; rows: VerdictRow[]; empty: string; showClass: boolean }) {
+  return (
+    <div className="bg-white rounded-2xl border overflow-hidden" style={{ borderColor: "var(--border)" }}>
+      <div className="px-3 py-3 text-sm font-semibold" style={{ color: "var(--navy-blue)" }}>{title}</div>
+      {rows.length === 0 ? (
+        <p className="px-3 pb-4 text-sm" style={{ color: "var(--mid-gray)" }}>{empty}</p>
+      ) : (
+        <ul>
+          {rows.map((row) => (
+            <li key={row.pupil_id} className="px-3 py-2 border-t flex justify-between gap-3 text-sm" style={{ borderColor: "var(--border)" }}>
+              <span style={{ color: "var(--dark-gray)" }}>{row.name}{showClass ? ` · ${row.class_label}` : ""}</span>
+              <span className="tabular-nums font-semibold" style={{ color: changeColor(row.change) }}>{signed(row.change)}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

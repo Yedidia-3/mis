@@ -1,4 +1,4 @@
-import { analyseMarks, InsightMark, rankPupils } from './academic-analytics';
+import { analyseMarks, InsightMark, rankPupils, verdictOf } from './academic-analytics';
 
 const terms = [
   { id: 1, name: 'Term 1', sequence: 1 },
@@ -96,6 +96,18 @@ describe('academic analytics', () => {
     expect(result.terms_compared?.by_class.find((row) => row.label === 'P4A')?.change).toBe(2.5);
     expect(result.terms_compared?.caution).toBeNull();
     expect(result.year.map((point) => point.name)).toEqual(['Term 1', 'Term 2']);
+    expect(result.mark_book.pass_mark).toBe(60);
+    expect(result.mark_book.current).toMatchObject({ pupils: 3, passed: 1, failed: 2, pass_rate: 33.3 });
+    expect(result.mark_book.previous).toMatchObject({ pupils: 2, passed: 2, failed: 0, pass_rate: 100 });
+    expect(result.mark_book.newly_failed).toBe(1);
+    expect(result.mark_book.falling.map((pupil) => pupil.name)).toEqual(['Eric']);
+    expect(result.mark_book.subjects.find((subject) => subject.key === 'MATH')).toMatchObject({
+      from_average: 65, to_average: 56.7, average_change: -8.3, movement: 'Declined',
+      from_pass_rate: 100, to_pass_rate: 33.3,
+    });
+    expect(result.mark_book.classes.map((row) => row.label)).toEqual(['P4A', 'P4B']);
+    expect(result.reading).toContain('1 of 3 reached the 60% pass mark');
+    expect(result.reading).toContain('Mathematics fell 8.3 points since Term 1');
     expect(result.reading).toContain('Mathematics is the weakest course at 56.7%');
     expect(result.reading).toContain('The class exam sits 13.3 points under CAT');
     expect(result.reading).toContain('Aline (P4A) is in first place at 85%');
@@ -136,6 +148,27 @@ describe('academic analytics', () => {
     expect(top?.pupils.every((pupil) => pupil.rank <= 5)).toBe(true);
     expect(result.places.find((band) => band.key === '11_last')?.count).toBeGreaterThan(0);
     expect(result.best.filter((pupil) => pupil.rank === 1).map((pupil) => pupil.name).sort()).toEqual(['Pupil 01', 'Twin']);
+  });
+
+  it('lays each subject beside the pupil when one class is open', () => {
+    const result = analyseMarks({
+      focus: 'P4A',
+      limited: false,
+      terms,
+      selectedTermId: 2,
+      marks: [
+        mark({ pupilId: 1, pupilName: 'Aline', termId: 1, courseKey: 'MATH', standingObtained: 60, standingPossible: 100 }),
+        mark({ pupilId: 1, pupilName: 'Aline', termId: 2, courseKey: 'MATH', standingObtained: 80, standingPossible: 100 }),
+      ],
+    });
+    expect(result.mark_book.roster[0].subjects.find((subject) => subject.key === 'MATH')).toMatchObject({
+      previous: 60, current: 80, change: 20,
+    });
+  });
+
+  it('treats 60% as the pass line', () => {
+    expect(verdictOf(59.9)).toBe('Fail');
+    expect(verdictOf(60)).toBe('Pass');
   });
 
   it('says when the selected term has no marks', () => {
