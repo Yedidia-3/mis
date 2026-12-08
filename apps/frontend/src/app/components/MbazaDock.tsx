@@ -110,7 +110,7 @@ export function MbazaDock({ role }: { role: string }) {
             {!answer && !asking && (
               <>
                 <p className="text-sm" style={{ color: "var(--dark-gray)" }}>
-                  I can answer these. I stay inside transcripts and performance, and I only use figures your account can already open.
+                  Ask in a sentence or a longer passage. I pick out the part about transcripts and performance, I say what I cannot do, and I only use figures your account can already open.
                 </p>
                 {TOPICS.map((topic) => (
                   <button
@@ -147,27 +147,28 @@ export function MbazaDock({ role }: { role: string }) {
           </div>
 
           <form onSubmit={submit} className="border-t p-3 space-y-2 bg-white" style={{ borderColor: "var(--border)" }}>
-            <div className="flex gap-2">
-              <input
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                maxLength={400}
-                placeholder="Ask who the best performer is"
-                className="h-11 flex-1 rounded-xl border px-3 text-sm outline-none"
-                style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}
-              />
+            <textarea
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              maxLength={2500}
+              rows={4}
+              placeholder="Ask who the best performer is, or paste a longer passage"
+              className="w-full rounded-xl border px-3 py-2 text-sm outline-none resize-y"
+              style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] leading-snug" style={{ color: "var(--mid-gray)" }}>
+                A literary wording is fine. Fees, families, staff, and classes outside your account are named and left out.
+              </p>
               <button
                 type="submit"
                 disabled={asking || draft.trim().length < 3}
-                className="h-11 rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-50"
+                className="h-11 shrink-0 rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-50"
                 style={{ backgroundColor: "var(--maroon)" }}
               >
                 Ask
               </button>
             </div>
-            <p className="text-[11px] leading-snug" style={{ color: "var(--mid-gray)" }}>
-              mbaza will not answer about fees, families, staff, or a pupil it is not allowed to name.
-            </p>
           </form>
         </aside>
       )}

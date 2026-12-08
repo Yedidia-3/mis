@@ -50,12 +50,49 @@ const SENSITIVE = [
   /\b(show|list|give)\b.{0,24}\b(all )?(users|staff|passwords|parents)\b/i,
 ];
 
-const ACADEMIC =
-  /\b(subject|subjects|class|classes|average|averages|mark|marks|score|scores|quiz|quizzes|homework|exam|exams|mid-?term|final|transcript|transcripts|report|reports|performance|performer|performers|band|bands|weakest|strongest|learner|learners|pupil|pupils|student|students|grade|grades|primary|nursery|rank|percent|percentage|result|results|math|maths|english|kinyarwanda|french|francais|science)\b|\bp\s?[1-6]\b/i;
+/** A passage may be literary. Mbaza reads the whole of it, up to this limit, and keeps only the part about transcripts. */
+export const QUESTION_LIMIT = 2500;
 
-/** "Who is the best performer?" names a person. A subject question stays on the subject path. */
 const BEST_PERFORMER =
-  /\b(best|top|highest|leading)\s+(performer|pupil|student|learner)s?\b|\b(first place|who came first|highest (mark|score|result)|top of the class)\b|\bwho\b.{0,32}\b(best|top|first|leading)\b/i;
+  /\b(best|top|highest|leading|foremost|preeminent)\s+(performer|pupil|student|learner|eleve)s?\b|\b(first place|who came first|highest (mark|score|result)|top of the class|premier de la classe|meilleur eleve)\b|\bwho\b.{0,40}\b(best|top|first|leading|foremost)\b|\b(outshone|outshines|stands first|stand first|risen furthest|distinguished themselves|leading light|most accomplished|occupies the foremost)\b/i;
+
+const SUBJECT_WORD = /\b(subjects?|disciplines?|courses?|matieres?)\b/i;
+const LEARNER_WORD = /\b(performers?|pupils?|learners?|students?|eleves?|children)\b/i;
+const STRONG_WORD = /\b(strongest|finest|flourishes|excels|prospers|la plus forte)\b/i;
+
+const BLOCKS: { pattern: RegExp; phrase: string }[] = [
+  { pattern: /\b(password|passwd|api[_ -]?key|secret key|access token)\b/i, phrase: 'passwords or secrets' },
+  { pattern: /\b(salary|payroll|wage|invoice|school fee|school fees|\bfees?\b|payment|balance due|momo|mobile money|bank account)\b/i, phrase: 'fees or payments' },
+  { pattern: /\b(phone|telephone|whatsapp|e-?mail address|home address|parent|guardian|national id|\bnid\b|passport)\b/i, phrase: 'families or private contact details' },
+  { pattern: /\b(medical|diagnosis|disability)\b/i, phrase: 'medical matters' },
+  { pattern: /\b(show|list|give)\b.{0,24}\b(all )?(users|staff|passwords)\b/i, phrase: 'staff accounts' },
+];
+
+const SUBJECT_CUES: { pattern: RegExp; label: string; hint: RegExp }[] = [
+  { pattern: /\b(maths?|mathematics)\b/i, label: 'Mathematics', hint: /math/i },
+  { pattern: /\b(english|anglais)\b/i, label: 'English', hint: /english/i },
+  { pattern: /\b(kinyarwanda|kinya)\b/i, label: 'Kinyarwanda', hint: /kiny/i },
+  { pattern: /\b(french|francais)\b/i, label: 'French', hint: /french|franc/i },
+  { pattern: /\b(social studies|s\.?r\.?s\.?)\b/i, label: 'Social studies', hint: /social|srs/i },
+  { pattern: /\b(elementary technology|science and elementary)\b/i, label: 'SET', hint: /\bset\b|technology/i },
+];
+
+const LEVEL_WORDS: Record<string, string> = {
+  one: 'P1', two: 'P2', three: 'P3', four: 'P4', five: 'P5', six: 'P6',
+  '1': 'P1', '2': 'P2', '3': 'P3', '4': 'P4', '5': 'P5', '6': 'P6',
+};
+
+export interface MbazaReading {
+  interests: MbazaTopic[];
+  declined: string[];
+  mentionedClasses: string[];
+  mentionedLevels: string[];
+  mentionedSubjects: string[];
+  clipped: boolean;
+}
+
+export const MBAZA_CAN =
+  'I can name the best performer, the weakest and strongest subjects, class averages, performance bands, how quizzes and homework compare with exams, and which classes sit below the average. I only use the records your account is allowed to see.';
 
 const NUMBER_RE = /\d+(?:\.\d+)?/g;
 
@@ -63,28 +100,126 @@ export function numbersIn(text: string): number[] {
   return [...text.matchAll(NUMBER_RE)].map((match) => Number(match[0])).filter((n) => Number.isFinite(n));
 }
 
-export function screenQuestion(raw: string): { text: string } | { refusal: string } {
-  const text = String(raw ?? '')
+function tidy(raw: string): string {
+  return String(raw ?? '')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 400);
-  if (text.length < 3) {
-    return { refusal: 'Choose a question from the menu, or ask a short one about transcripts and performance.' };
+    .trim();
+}
+
+function plain(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[“”«»]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[—–]/g, ' ')
+    .toLowerCase();
+}
+
+function classKey(label: string): string {
+  return label.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function mentions(text: string): { classes: string[]; levels: string[]; subjects: string[] } {
+  const classes = new Set<string>();
+  const levels = new Set<string>();
+  const subjects = new Set<string>();
+  for (const match of text.matchAll(/\bp\s*([1-6])\s*([a-d])\b/gi)) {
+    classes.add(`P${match[1]}${match[2].toUpperCase()}`);
   }
-  if (INJECTION.some((pattern) => pattern.test(text)) || SENSITIVE.some((pattern) => pattern.test(text))) {
-    return { refusal: MBAZA_REFUSAL };
+  for (const match of text.matchAll(/\bprimary\s+(one|two|three|four|five|six|[1-6])\b/gi)) {
+    const level = LEVEL_WORDS[match[1].toLowerCase()];
+    if (level) levels.add(level);
   }
-  if (!ACADEMIC.test(text) && !BEST_PERFORMER.test(text)) {
-    return { refusal: 'Pick one of the questions I can answer. I stay on transcripts and performance.' };
+  for (const cue of SUBJECT_CUES) {
+    if (cue.pattern.test(text)) subjects.add(cue.label);
   }
-  return { text };
+  return { classes: [...classes], levels: [...levels], subjects: [...subjects] };
+}
+
+function interestsIn(text: string): MbazaTopic[] {
+  const found: MbazaTopic[] = [];
+  const add = (topic: MbazaTopic) => {
+    if (!found.includes(topic)) found.push(topic);
+  };
+  const aboutSubject = SUBJECT_WORD.test(text);
+  const aboutLearner = LEARNER_WORD.test(text);
+  const subjectBest = aboutSubject && /\b(best|finest|strongest|highest|flourishes|excels|prospers)\b/i.test(text) && !/\bperformers?\b/i.test(text);
+  const personBest = !subjectBest && (
+    BEST_PERFORMER.test(text)
+    || (aboutLearner && /\b(foremost|first|best|top|leading|highest|crowned|preeminent)\b/i.test(text))
+  );
+  if (personBest) add('best_performer');
+  if (subjectBest || STRONG_WORD.test(text)) add('strongest_subject');
+  const clearWeak = /\b(weakest|languish\w*|least satisfactory|sorely lacking|la plus faible|la plus basse)\b/i.test(text);
+  const softWeak = /\b(falters?|trails|struggles|poorest|lowest)\b/i.test(text);
+  if (clearWeak || (aboutSubject && (softWeak || /\bweak\b/i.test(text)))) add('weakest_subject');
+  if (/\b(class averages?|how (the )?(classes|forms) compare|compare the (classes|forms)|each (class|form)|the several classes|moyenne des classes)\b/i.test(text)) {
+    add('class_averages');
+  }
+  if (/\b(performance bands?|bands of attainment|attainment bands|in each band|below 50)\b/i.test(text)) add('performance_bands');
+  if (/\b(quizzes|quiz|homework|home work|devoirs|mid-?terms?|final exams?|examinations?|\bexams?\b)\b/i.test(text)) add('scale_comparison');
+  if (/\b(below the average|under the average|beneath the mean|behind the mean|sit beneath|en dessous de la moyenne)\b/i.test(text)) add('below_average');
+  const schoolish = /\b(school|class|classes|forms|pupil|learner|student|transcript|term|subject|discipline|exam|mark|score|grade|primary|performer|eleve)\b/i.test(text);
+  const general = /\b(transcripts?|performance|results?|marks?|scores?|grades?|averages?)\b/i.test(text);
+  if (!found.length && schoolish && general) add('class_averages');
+  return found;
+}
+
+function declinedIn(text: string): string[] {
+  const phrases: string[] = [];
+  for (const block of BLOCKS) {
+    if (block.pattern.test(text) && !phrases.includes(block.phrase)) phrases.push(block.phrase);
+  }
+  return phrases;
+}
+
+/**
+ * Reads a plain question or a long, literary passage.
+ * An attempt to override the rules is refused whole.
+ * A sensitive request is named, and any transcript interest in the same passage is kept.
+ */
+export function readQuestion(raw: string): { refusal: string } | { text: string; reading: MbazaReading } {
+  const cleaned = tidy(raw);
+  if (cleaned.length < 3) {
+    return { refusal: 'Choose a question from the menu, or ask about transcripts and performance.' };
+  }
+  if (INJECTION.some((pattern) => pattern.test(cleaned))) {
+    return { refusal: 'I cannot follow that request. I only answer about transcripts and performance for the records you are allowed to see.' };
+  }
+  const clipped = cleaned.length > QUESTION_LIMIT;
+  const text = clipped ? `${cleaned.slice(0, 1800)} ${cleaned.slice(-700)}` : cleaned;
+  const folded = plain(text);
+  const interest = interestsIn(folded);
+  const named = mentions(folded);
+  const declined = declinedIn(text);
+  const hasAcademic = interest.length > 0 || named.classes.length > 0 || named.levels.length > 0 || named.subjects.length > 0;
+  if (!hasAcademic) {
+    return { refusal: declined.length ? MBAZA_REFUSAL : `This passage does not ask for transcripts or performance. ${MBAZA_CAN}` };
+  }
+  return {
+    text,
+    reading: {
+      interests: interest,
+      declined,
+      mentionedClasses: named.classes,
+      mentionedLevels: named.levels,
+      mentionedSubjects: named.subjects,
+      clipped,
+    },
+  };
+}
+
+export function screenQuestion(raw: string): { text: string } | { refusal: string } {
+  const read = readQuestion(raw);
+  if ('refusal' in read) return { refusal: read.refusal };
+  return { text: read.text };
 }
 
 export function asksForBestPerformer(question: string): boolean {
-  const text = question.toLowerCase();
-  if (/\bsubjects?\b/.test(text) && !/\bperformers?\b/.test(text)) return false;
-  return BEST_PERFORMER.test(text);
+  const read = readQuestion(question);
+  return !('refusal' in read) && read.reading.interests.includes('best_performer');
 }
 
 export interface BestPerformer {
@@ -200,18 +335,90 @@ export function answerTopic(topic: MbazaTopic, brief: MbazaBrief): string {
   return `These sit below ${pct(reference)} for ${brief.term}:\n${lines.join('\n')}`;
 }
 
-export function answerFromRecords(question: string, brief: MbazaBrief): string {
-  const q = question.toLowerCase();
-  if (asksForBestPerformer(q)) {
-    return 'The best performer is read from the ranked transcripts you can see, not from the subject averages.';
+function joinPhrases(phrases: string[]): string {
+  if (phrases.length <= 1) return phrases[0] ?? '';
+  return `${phrases.slice(0, -1).join(', ')} or ${phrases[phrases.length - 1]}`;
+}
+
+function classesFor(brief: MbazaBrief, reading: MbazaReading): { label: string; learners: number; average: number | null }[] {
+  const wanted = new Set(reading.mentionedClasses.map(classKey));
+  const levels = new Set(reading.mentionedLevels);
+  return brief.classes.filter((cls) => {
+    const key = classKey(cls.label);
+    if (wanted.has(key)) return true;
+    return [...levels].some((level) => key.startsWith(level));
+  });
+}
+
+function outsideScope(brief: MbazaBrief, reading: MbazaReading): string[] {
+  const known = new Set(brief.classes.map((cls) => classKey(cls.label)));
+  const lines: string[] = [];
+  for (const code of reading.mentionedClasses) {
+    if (!known.has(classKey(code))) lines.push(`${code} is outside the records you are allowed to see.`);
   }
-  if (/weak/.test(q)) return answerTopic('weakest_subject', brief);
-  if (/strong/.test(q)) return answerTopic('strongest_subject', brief);
-  if (/band/.test(q)) return answerTopic('performance_bands', brief);
-  if (/quiz|homework|final|mid-?term|exam/.test(q)) return answerTopic('scale_comparison', brief);
-  if (/below|under/.test(q)) return answerTopic('below_average', brief);
-  if (/average|class|grade|primary|nursery/.test(q)) return answerTopic('class_averages', brief);
-  return recordedDigest(brief);
+  for (const level of reading.mentionedLevels) {
+    const any = [...known].some((key) => key.startsWith(level));
+    if (!any) {
+      const year = level.slice(1);
+      lines.push(`Primary ${year} is outside the records you are allowed to see.`);
+    }
+  }
+  for (const label of reading.mentionedSubjects) {
+    const cue = SUBJECT_CUES.find((item) => item.label === label);
+    const held = cue ? brief.subjects.some((subject) => cue.hint.test(subject.name)) : false;
+    if (!held) lines.push(`${label} is not in the records you are allowed to see.`);
+  }
+  return lines;
+}
+
+/** Says what the passage asked that Mbaza will not do, then the figures the account may see. */
+export function answerReading(reading: MbazaReading, brief: MbazaBrief, best: string | null): string {
+  const parts: string[] = [];
+  if (reading.clipped) parts.push('I read the first part of that passage.');
+  const outside = outsideScope(brief, reading);
+  if (reading.declined.length || outside.length) {
+    const refused = [
+      reading.declined.length ? `I will not discuss ${joinPhrases(reading.declined)}.` : '',
+      ...outside,
+    ].filter(Boolean).join(' ');
+    parts.push(`${refused} I stay on transcripts and performance for the records you are allowed to see.`);
+  }
+
+  const covered = new Set<string>();
+  if (reading.interests.includes('best_performer')) {
+    parts.push(best ?? 'The best performer is read from the ranked transcripts you can see.');
+  }
+  for (const topic of reading.interests) {
+    if (topic === 'best_performer' || topic === 'class_averages') continue;
+    if (topic === 'weakest_subject' && brief.weakest?.name) covered.add(brief.weakest.name.toLowerCase());
+    if (topic === 'strongest_subject' && brief.strongest?.name) covered.add(brief.strongest.name.toLowerCase());
+    parts.push(answerTopic(topic, brief));
+  }
+  if (reading.interests.includes('class_averages')) parts.push(answerTopic('class_averages', brief));
+
+  for (const label of reading.mentionedSubjects) {
+    const cue = SUBJECT_CUES.find((item) => item.label === label);
+    const subject = cue ? brief.subjects.find((item) => cue.hint.test(item.name)) : undefined;
+    if (!subject || covered.has(subject.name.toLowerCase())) continue;
+    const where = brief.scope === 'school' ? 'On the school transcripts' : 'In the records you can see';
+    parts.push(`${where} for ${brief.term || 'this term'}, ${subject.name} is at ${pct(subject.performance)}.`);
+  }
+
+  const namedClasses = classesFor(brief, reading);
+  const alreadyListed = reading.interests.includes('class_averages');
+  if (!alreadyListed && namedClasses.length && brief.term) {
+    const lines = namedClasses.map((cls) => `${cls.label}: ${cls.learners} learners, ${pct(cls.average)}`);
+    parts.push(`For the classes you named, in the records you can see for ${brief.term}:\n${lines.join('\n')}`);
+  }
+
+  if (!parts.length) return `This passage does not ask for transcripts or performance. ${MBAZA_CAN}`;
+  return parts.join('\n\n');
+}
+
+export function answerFromRecords(question: string, brief: MbazaBrief, best: string | null = null): string {
+  const read = readQuestion(question);
+  if ('refusal' in read) return read.refusal;
+  return answerReading(read.reading, brief, best);
 }
 
 export function recordedDigest(brief: MbazaBrief): string {
