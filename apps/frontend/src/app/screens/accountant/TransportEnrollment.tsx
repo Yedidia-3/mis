@@ -44,12 +44,9 @@ interface Enrollment {
 
 // Timezone-safe: parse YYYY-MM-DD as a LOCAL date (not UTC) so the expiry
 // stays in sync with the exact date the accountant picked.
-/** Transport ticks start on the 7th of the current month. The accountant can change the day. */
-function defaultPaymentDate(): string {
-  const now = new Date();
-  const yy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  return `${yy}-${mm}-07`;
+/** Every transport month is paid on the 7th of that month. */
+function seventhOf(month: { year: number; month: number }): string {
+  return `${month.year}-${String(month.month).padStart(2, '0')}-07`;
 }
 
 function addMonths(dateStr: string, months: number): string {
@@ -78,10 +75,6 @@ function transportCharge(zonePrice: number, halfWay: boolean): number {
 }
 function cellState(cell?: PaymentCell): "none" | "active" | "soon" | "expired" {
   if (!cell) return "none";
-  const today = new Date().toISOString().split('T')[0];
-  if (cell.expires_on < today) return "expired";
-  const soon = new Date(); soon.setDate(soon.getDate() + 3);
-  if (cell.expires_on <= soon.toISOString().split('T')[0]) return "soon";
   return "active";
 }
 const STATE_COLOR: Record<string, string> = { active: "var(--success-green)", soon: "var(--warning-amber)", expired: "var(--danger-red)" };
@@ -233,7 +226,7 @@ export function TransportEnrollment() {
       savePayments(e, next);
     } else {
       setPayTarget({ e, key: month.key, label: `${e.student?.name ?? ''} · ${month.name} transport` });
-      setPayDate(defaultPaymentDate());
+      setPayDate(seventhOf(month));
       setPayKind("full");
       setAmountPaid("");
     }
@@ -633,10 +626,9 @@ export function TransportEnrollment() {
           <div className="space-y-4 py-2">
             <div>
               <Label>Payment Date</Label>
-              <Input type="date" value={payDate} onChange={e => setPayDate(e.target.value)}
-                className="mt-2 h-11" />
+              <Input type="date" value={payDate} readOnly className="mt-2 h-11" />
               <p className="text-xs mt-1" style={{ color: "var(--mid-gray)" }}>
-                Defaults to the 7th. Change it if this payment was on another day.
+                Every pupil is recorded on the 7th of this month. A ticked month stays off the communiqué.
               </p>
             </div>
             <div className="p-3 rounded-lg" style={{ backgroundColor: "var(--light-gray)" }}>

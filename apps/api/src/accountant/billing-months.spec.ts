@@ -1,4 +1,4 @@
-import { describeDueMonths, mergeTermCells, monthsInTerm, presentForGrid, unpaidOpenedMonths } from './billing-months';
+import { describeDueMonths, mergeTermCells, monthsInTerm, presentForGrid, snapPaymentsToSeventh, unpaidOpenedMonths } from './billing-months';
 
 const term = monthsInTerm('2026-09-08', '2026-12-07');
 
@@ -62,5 +62,39 @@ describe('months in the open term', () => {
     expect(merged['4B']?.paid_on).toBe('2026-12-01');
     expect(merged['1B']).toBeUndefined();
     expect(merged['2026-09B']?.expires_on).toBe('2026-10-07');
+  });
+
+  it('leaves a ticked month off the due list after the old expiry date', () => {
+    const cells = {
+      '2026-09B': { paid_on: '2026-09-15', months: 1, expires_on: '2026-10-15' },
+      '2026-10B': { paid_on: '2026-10-07', months: 1, expires_on: '2026-11-07' },
+    };
+    expect(unpaidOpenedMonths(cells, term, term, 'B', '2026-12-08').map((item) => item.name))
+      .toEqual(['November', 'December']);
+  });
+
+  it('keeps later months covered after a multi-month tick expires', () => {
+    const cells = { '2026-09B': { paid_on: '2026-09-07', months: 3, expires_on: '2026-12-07' } };
+    const grid = presentForGrid(cells, term, term, 'feeding', '2026-12-08');
+    expect(grid['2026-11B']?.covered_by).toBe('September');
+    expect(unpaidOpenedMonths(cells, term, term, 'B', '2026-12-08').map((item) => item.name))
+      .toEqual(['December']);
+  });
+
+  it('moves every tick onto the 7th of its month and leaves a second pass unchanged', () => {
+    const snapped = snapPaymentsToSeventh({
+      '1B': { paid_on: '2026-09-02', months: 1, expires_on: '2026-10-02' },
+      terms: {
+        '4': {
+          '2026-09B': { paid_on: '2026-09-15', months: 1, expires_on: '2026-10-15', kind: 'full' },
+          '1L': { paid_on: '2026-09-02', months: 1, expires_on: '2026-10-02' },
+        },
+      },
+    }, term, 'feeding');
+    expect(snapped.changed).toBe(true);
+    expect(snapped.payments['1B']).toMatchObject({ paid_on: '2026-09-07', expires_on: '2026-10-07' });
+    expect(snapped.payments.terms['4']['2026-09B']).toMatchObject({ paid_on: '2026-09-07', expires_on: '2026-10-07' });
+    expect(snapped.payments.terms['4']['1L'].paid_on).toBe('2026-09-02');
+    expect(snapPaymentsToSeventh(snapped.payments, term, 'feeding').changed).toBe(false);
   });
 });

@@ -46,13 +46,7 @@ function classLabel(student: FeedingProfileStudent | null): string {
 }
 
 function mealState(cell?: FeedingPaymentCell): "none" | "active" | "soon" | "expired" {
-  if (!cell?.expires_on) return cell ? "active" : "none";
-  const today = new Date().toISOString().split("T")[0];
-  if (cell.expires_on < today) return "expired";
-  const soon = new Date();
-  soon.setDate(soon.getDate() + 3);
-  if (cell.expires_on <= soon.toISOString().split("T")[0]) return "soon";
-  return "active";
+  return cell ? "active" : "none";
 }
 
 const STATE_COLOR: Record<string, string> = {

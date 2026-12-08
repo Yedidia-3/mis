@@ -464,7 +464,7 @@ export function CommuniqueGenerator() {
       <div>
         <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>Generate Communiqué</h1>
         <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-          Each pupil is listed once, with every service they owe on that same line: Breakfast, Lunch, Transport. Filter by level or class to check one class, then continue. A month left closed is not charged.
+          Each pupil is listed once, with every service they still owe: Breakfast, Lunch, Transport. A month that is ticked is paid, so that pupil is left off this list for that month. Filter by level or class to check one class. A month left closed is not charged.
         </p>
       </div>
 

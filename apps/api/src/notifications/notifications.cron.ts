@@ -27,8 +27,8 @@ export class ExpiryCheckerCron {
       const expiring = await this.accountantService.getEnrollmentsExpiringInDays(days);
       for (const item of expiring) {
         const message = days === 0
-          ? `${item.studentName} — ${item.label} payment has expired today.`
-          : `${item.studentName} — ${item.label} payment expires in ${days} day${days > 1 ? 's' : ''}.`;
+          ? `${item.studentName} — ${item.label} is due today and is not ticked.`
+          : `${item.studentName} — ${item.label} is due in ${days} day${days > 1 ? 's' : ''} and is not ticked.`;
 
         for (const accountant of accountants) {
           await this.notificationsService.notify(accountant.id, message, days === 0 ? 'error' : 'warning');
