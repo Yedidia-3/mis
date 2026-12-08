@@ -92,6 +92,11 @@ export function ClassReports() {
 
   const blocking = data?.issues.filter((i) => i.level === "blocking") ?? [];
   const warnings = data?.issues.filter((i) => i.level === "warning") ?? [];
+  const missingSubjects = warnings.flatMap((issue) => {
+    const match = issue.message.match(/^No marks entered for (.+)$/);
+    return match ? [match[1]] : [];
+  });
+  const otherWarnings = warnings.filter((issue) => !/^No marks entered for /.test(issue.message));
   const allSelected = !!data && data.students.length > 0 && selected.size === data.students.length;
   const generatedCount = data?.students.filter((s) => s.generated_at).length ?? 0;
 
@@ -179,7 +184,7 @@ export function ClassReports() {
         <PaperSwitch value={kind} onChange={switchPaper} />
       )}
 
-      {(blocking.length > 0 || warnings.length > 0) && (
+      {(blocking.length > 0 || otherWarnings.length > 0 || missingSubjects.length > 0) && (
         <div className="space-y-2">
           {blocking.map((i, n) => (
             <div key={`b${n}`} className="flex gap-3 items-start rounded-xl border p-3 text-sm"
@@ -188,7 +193,21 @@ export function ClassReports() {
               <div><b>Cannot generate:</b> {i.message}</div>
             </div>
           ))}
-          {warnings.map((i, n) => (
+          {missingSubjects.length > 0 && (
+            <div className="flex gap-3 items-start rounded-xl border px-3 py-2.5 text-sm"
+              style={{ borderColor: "color-mix(in srgb, var(--warning-amber) 40%, white)", backgroundColor: "color-mix(in srgb, var(--warning-amber) 7%, white)", color: "var(--dark-gray)" }}>
+              <AlertTriangle size={18} className="flex-shrink-0 mt-0.5" style={{ color: "var(--warning-amber)" }} />
+              <div className="min-w-0">
+                <div className="font-semibold">No marks entered</div>
+                <div className="mt-0.5 grid grid-cols-1 sm:grid-cols-2 gap-x-8">
+                  {missingSubjects.map((name) => (
+                    <div key={name} className="leading-6">{name}</div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+          {otherWarnings.map((i, n) => (
             <div key={`w${n}`} className="flex gap-3 items-start rounded-xl border p-3 text-sm"
               style={{ borderColor: "color-mix(in srgb, var(--warning-amber) 40%, white)", backgroundColor: "color-mix(in srgb, var(--warning-amber) 7%, white)", color: "var(--dark-gray)" }}>
               <AlertTriangle size={18} className="flex-shrink-0 mt-0.5" style={{ color: "var(--warning-amber)" }} />
