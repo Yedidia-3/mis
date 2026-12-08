@@ -96,7 +96,7 @@ export function MyClasses() {
                   )}
 
                   <Button
-                    onClick={() => navigate(`/teacher/class/${cls.id}?name=${encodeURIComponent(label)}`)}
+                    onClick={() => navigate(`/teacher/class/${cls.id}?name=${encodeURIComponent(label)}&mode=${cls.mode ?? "midterm"}`)}
                     className="w-full"
                     style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
                     Open class

@@ -66,11 +66,17 @@
 .nu-obs { text-align: center; vertical-align: top; padding: 4px; }
 .nu-obs-block { min-height: 4.2em; }
 .nu-obs-text { font-style: italic; font-weight: 500; margin-top: 0.3em; }
+.nu-one .nu-col-course { width: 46%; }
+.nu-one .nu-col-term { width: 18%; }
+.nu-one .nu-col-obs { width: 36%; }
 .nu-excellent { background: #7dce6a; }
 .nu-tres { background: #6eb0e0; }
-.nu-bon { background: #ffe14a; }
-.nu-assez { background: #fff3b0; }
+.nu-bon { background: #f5b7c5; }
+.nu-assez { background: #ffe14a; }
 .nu-key td { font-size: 9pt; }
+.nu-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.8em; }
+.nu-chip { display: inline-flex; align-items: center; gap: 0.35em; }
+.nu-dot { display: inline-block; width: 2.4em; height: 0.85em; border: 1px solid #000; }
 .nu-foot { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-top: 10px; font-weight: 700; font-size: 10pt; }
 .nu-delib { margin-bottom: 0.3em; }
 .nu-chosen { text-decoration: underline; }

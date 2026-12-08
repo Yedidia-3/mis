@@ -453,17 +453,27 @@ function MidtermCard({ card, highlightFlags }: { card: CardData; highlightFlags:
   );
 }
 
-const TERM_HEAD = ["1er", "2ème", "3ème"];
 const DECISIONS = [
   ["promu", "L'ELEVE EST PROMU"],
   ["redoublement", "L'ELEVE EST ADMIS AU REDOUBLEMENT"],
   ["renvoye", "L'ELEVE EST RENVOYE"],
 ] as const;
+const NURSERY_KEY = [
+  ["excellent", "EXCELLENT"],
+  ["tres_bon", "TRES BON"],
+  ["bon", "BON"],
+  ["assez_bon", "ASSEZ BON"],
+] as const;
+
+function trimestreLabel(sequence: number) {
+  if (sequence === 1) return <>1<sup>er</sup> Trimestre</>;
+  return <>{sequence}<sup>ème</sup> Trimestre</>;
+}
 
 function NurseryCard({ card }: { card: CardData }) {
   const h = card.header;
   const areas = h.areas ?? [];
-  const terms = card.nursery?.terms ?? [];
+  const terms = [...(card.nursery?.terms ?? [])].sort((a, b) => a.sequence - b.sequence);
   const rows = areas.flatMap((area) => [
     { kind: "area" as const, key: area.code, title: area.title },
     ...area.subjects.map((s) => ({ kind: "subject" as const, key: s.code, code: s.code, name: s.name })),
@@ -492,13 +502,16 @@ function NurseryCard({ card }: { card: CardData }) {
         </div>
       </header>
 
-      <table className="nu-table">
+      <table className={terms.length === 1 ? "nu-table nu-one" : "nu-table"}>
+        <colgroup>
+          <col className="nu-col-course" />
+          {terms.map((term) => <col key={term.sequence} className="nu-col-term" />)}
+          <col className="nu-col-obs" />
+        </colgroup>
         <thead>
           <tr>
             <th>COURS</th>
-            <th>1<sup>er</sup> Trimestre</th>
-            <th>2<sup>ème</sup> Trimestre</th>
-            <th>3<sup>ème</sup> Trimestre</th>
+            {terms.map((term) => <th key={term.sequence}>{trimestreLabel(term.sequence)}</th>)}
             <th>OBSERVATION</th>
           </tr>
         </thead>
@@ -506,22 +519,22 @@ function NurseryCard({ card }: { card: CardData }) {
           {rows.map((row, index) => (
             <tr key={row.key} className={row.kind === "area" ? "nu-area" : undefined}>
               {row.kind === "area" ? (
-                <td colSpan={4}>{row.title}</td>
+                <td colSpan={1 + terms.length}>{row.title}</td>
               ) : (
                 <>
                   <td className="nu-course">{row.name}</td>
-                  {[1, 2, 3].map((sequence) => {
-                    const mark = rating(sequence, row.code);
-                    return <td key={sequence} className={mark ? RATING_CLASS[mark] : undefined} />;
+                  {terms.map((term) => {
+                    const mark = rating(term.sequence, row.code);
+                    return <td key={term.sequence} className={mark ? RATING_CLASS[mark] : undefined} />;
                   })}
                 </>
               )}
               {index === 0 && (
                 <td className="nu-obs" rowSpan={rows.length}>
-                  {TERM_HEAD.map((label, i) => (
-                    <div key={label} className="nu-obs-block">
-                      <div>{label === "1er" ? <>1<sup>er</sup> Trimestre</> : <>{i + 1}<sup>ème</sup> Trimestre</>}</div>
-                      <div className="nu-obs-text">{terms.find((t) => t.sequence === i + 1)?.observation}</div>
+                  {terms.map((term) => (
+                    <div key={term.sequence} className="nu-obs-block">
+                      <div>{trimestreLabel(term.sequence)}</div>
+                      <div className="nu-obs-text">{term.observation}</div>
                     </div>
                   ))}
                 </td>
@@ -530,10 +543,13 @@ function NurseryCard({ card }: { card: CardData }) {
           ))}
           <tr className="nu-key">
             <td>EXPLICATION</td>
-            <td className="nu-excellent">EXCELLENT</td>
-            <td className="nu-tres">TRES BON</td>
-            <td className="nu-bon">BON</td>
-            <td className="nu-assez">ASSEZ BON</td>
+            <td colSpan={terms.length + 1}>
+              <div className="nu-legend">
+                {NURSERY_KEY.map(([value, label]) => (
+                  <span key={value} className="nu-chip"><span className={`nu-dot ${RATING_CLASS[value]}`} />{label}</span>
+                ))}
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>

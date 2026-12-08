@@ -47,7 +47,7 @@ export function ClassReports() {
   const kind = kindParam === "nursery" || kindParam === "mid_term" || kindParam === "end_of_term" || kindParam === "end_of_year" ? kindParam : null;
   const term = params.get("term");
   const nursery = kind === "nursery";
-  const needsTerm = kind === "mid_term" || kind === "end_of_term";
+  const needsTerm = kind === "mid_term" || kind === "end_of_term" || kind === "nursery";
   const validLink = /^\d{1,10}$/.test(classId) && !!kind && (!needsTerm || (!!term && /^\d{1,10}$/.test(term)));
 
   const [data, setData] = useState<Preview | null>(null);

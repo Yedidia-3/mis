@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { api } from "../../../lib/api";
 import { sanitiseNumberTyping, validateScore } from "../../../lib/academicRules";
 import { EmptyState, ErrorState, Loading } from "../../components/academic";
+import { RecordNursery } from "./RecordNursery";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
@@ -215,11 +216,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
   if (error) return <ErrorState message={error} onRetry={() => load(termId, subjectId)} />;
   if (!data) return <Loading />;
   if (data.sheet && data.sheet.mode !== "midterm") {
-    return (
-      <EmptyState icon={<Save size={44} />} title="This class does not take a mid-term mark">
-        Nursery teachers record colours on the bulletin. Mid-term marks are for P1 to P6.
-      </EmptyState>
-    );
+    return <RecordNursery classId={classId} onClose={onClose} />;
   }
   if (!data.terms.length) {
     return (

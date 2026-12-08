@@ -30,7 +30,9 @@ export function ReportsHome() {
     try {
       // Nursery loads without a term, and also returns the year's terms, so the
       // mid-term list can pick the current term before asking for classes.
-      const nurseryRes = await api.get<Data>(`/api/v1/academics/reports/classes?kind=nursery`);
+      const nurseryQuery = new URLSearchParams({ kind: "nursery" });
+      if (termId) nurseryQuery.set("term_id", termId);
+      const nurseryRes = await api.get<Data>(`/api/v1/academics/reports/classes?${nurseryQuery}`);
       setNursery(nurseryRes);
       let chosen = termId;
       if (!chosen && nurseryRes.terms.length) {
@@ -40,18 +42,22 @@ export function ReportsHome() {
       }
       const q = new URLSearchParams({ kind: "mid_term" });
       const end = new URLSearchParams({ kind: "end_of_term" });
+      const nurseryWithTerm = new URLSearchParams({ kind: "nursery" });
       if (chosen) {
         q.set("term_id", chosen);
         end.set("term_id", chosen);
+        nurseryWithTerm.set("term_id", chosen);
       }
-      const [midRes, endRes, annualRes] = await Promise.all([
+      const [midRes, endRes, annualRes, nurseryForTerm] = await Promise.all([
         api.get<Data>(`/api/v1/academics/reports/classes?${q}`),
         api.get<Data>(`/api/v1/academics/reports/classes?${end}`),
         api.get<Data>(`/api/v1/academics/reports/classes?kind=end_of_year`),
+        chosen ? api.get<Data>(`/api/v1/academics/reports/classes?${nurseryWithTerm}`) : Promise.resolve(nurseryRes),
       ]);
       setMid(midRes);
       setEndTerm(endRes);
       setAnnual(annualRes);
+      if (chosen) setNursery(nurseryForTerm);
     } catch (e: any) {
       setError(e?.message ?? "Could not load classes");
     }
@@ -70,8 +76,29 @@ export function ReportsHome() {
       ) : (
         <>
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>Nursery</h2>
-            <ClassGrid sections={nursery.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=nursery`)} />
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <h2 className="text-sm font-semibold uppercase tracking-wide" style={{ color: "var(--mid-gray)" }}>Nursery</h2>
+              {nursery.terms.length > 0 && (
+                <Select value={termId ?? ""} onValueChange={(v) => setParams(paper === "end_of_term" ? { term: v, paper } : { term: v })}>
+                  <SelectTrigger className="w-full sm:w-48 bg-white" aria-label="Nursery term"><SelectValue placeholder="Choose term" /></SelectTrigger>
+                  <SelectContent>
+                    {nursery.terms.map((t) => (
+                      <SelectItem key={t.id} value={String(t.id)}>
+                        {t.name}{t.status === "closed" ? " (closed)" : t.status === "active" ? " (current)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+            {!termId ? <Loading /> : (
+              <ClassGrid sections={nursery.sections} onOpen={(id) => navigate(`/dean/reports/classes/${id}?kind=nursery&term=${termId}`)} />
+            )}
+            {termName && (
+              <p className="text-xs" style={{ color: "var(--mid-gray)" }}>
+                Nursery bulletin for {termName}. It prints that term only.
+              </p>
+            )}
           </section>
 
           <section className="space-y-3">

@@ -12,8 +12,8 @@ type Rating = "excellent" | "tres_bon" | "bon" | "assez_bon";
 const RATINGS: { value: Rating; label: string; color: string }[] = [
   { value: "excellent", label: "Excellent", color: "#7dce6a" },
   { value: "tres_bon", label: "Très bon", color: "#6eb0e0" },
-  { value: "bon", label: "Bon", color: "#ffe14a" },
-  { value: "assez_bon", label: "Assez bon", color: "#fff3b0" },
+  { value: "bon", label: "Bon", color: "#f5b7c5" },
+  { value: "assez_bon", label: "Assez bon", color: "#ffe14a" },
 ];
 const DECISIONS = [
   { value: "promu", label: "Promu" },
@@ -170,7 +170,7 @@ export function MarksList() {
       <PageHeader
         title="Marks"
         subtitle={sheet?.mode === "nursery"
-          ? "Tap a colour for each activity. The bulletin prints that colour. Add a short observation for the term."
+          ? "Choose a colour from the list for each activity. The bulletin prints that colour for the term you selected."
           : "Enter each pupil's points. English and French are written /80 and oral /20. The maximum is already on the sheet."}
         actions={
           <Button onClick={save} disabled={!sheet || locked || saving || !!markError}
@@ -322,10 +322,6 @@ function NurseryGrid({ sheet, ratings, setRatings, notes, setNotes, decisions, s
   locked: boolean;
 }) {
   const areas = sheet.areas ?? [];
-  const pick = (studentId: number, code: string, value: Rating) => {
-    const key = `${studentId}:${code}`;
-    setRatings({ ...ratings, [key]: ratings[key] === value ? "" : value });
-  };
   return (
     <div className="space-y-4">
       {sheet.students.map((student) => (
@@ -349,27 +345,22 @@ function NurseryGrid({ sheet, ratings, setRatings, notes, setNotes, decisions, s
               <div className="grid gap-2 sm:grid-cols-2">
                 {area.subjects.map((subject) => {
                   const current = ratings[`${student.id}:${subject.code}`] ?? "";
+                  const tint = RATINGS.find((r) => r.value === current)?.color;
                   return (
-                    <div key={subject.code} className="flex items-center justify-between gap-2">
-                      <span className="text-sm" style={{ color: "var(--dark-gray)" }}>{subject.name}</span>
-                      <div className="flex gap-1" role="radiogroup" aria-label={subject.name}>
-                        {RATINGS.map((r) => {
-                          const on = current === r.value;
-                          return (
-                            <button key={r.value} type="button" disabled={locked}
-                              aria-label={`${r.label} for ${subject.name}`}
-                              aria-pressed={on}
-                              onClick={() => pick(student.id, subject.code, r.value)}
-                              className="h-7 w-7 rounded-md border"
-                              style={{
-                                backgroundColor: r.color,
-                                borderColor: on ? "var(--dark-gray)" : "transparent",
-                                outline: on ? "2px solid var(--dark-gray)" : undefined,
-                              }} />
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <label key={subject.code} className="flex items-center justify-between gap-2 text-sm" style={{ color: "var(--dark-gray)" }}>
+                      {subject.name}
+                      <select
+                        className="border rounded-md px-2 py-1 bg-white min-w-36"
+                        style={{ borderColor: "var(--border)", color: "var(--dark-gray)", backgroundColor: tint ?? "#fff" }}
+                        aria-label={`${subject.name} for ${student.name}`}
+                        disabled={locked}
+                        value={current}
+                        onChange={(e) => setRatings({ ...ratings, [`${student.id}:${subject.code}`]: e.target.value as Rating | "" })}
+                      >
+                        <option value="">Not yet</option>
+                        {RATINGS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                      </select>
+                    </label>
                   );
                 })}
               </div>
@@ -386,7 +377,7 @@ function NurseryGrid({ sheet, ratings, setRatings, notes, setNotes, decisions, s
       <div className="flex flex-wrap gap-3 text-xs" style={{ color: "var(--mid-gray)" }}>
         {RATINGS.map((r) => (
           <span key={r.value} className="inline-flex items-center gap-1">
-            <span className="inline-block h-3 w-3 rounded-sm" style={{ backgroundColor: r.color }} /> {r.label}
+            <span className="inline-block h-3 w-6 rounded-sm border" style={{ backgroundColor: r.color, borderColor: "var(--border)" }} /> {r.label}
           </span>
         ))}
       </div>

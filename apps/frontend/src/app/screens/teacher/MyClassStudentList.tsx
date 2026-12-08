@@ -21,6 +21,7 @@ export function MyClassStudentList() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const className = searchParams.get("name") ?? `Class ${classId}`;
+  const nursery = searchParams.get("mode") === "nursery";
 
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,19 +58,23 @@ export function MyClassStudentList() {
         <div>
           <h1 className="text-2xl font-semibold" style={{ color: "var(--dark-gray)" }}>{className}</h1>
           <p className="text-sm mt-1" style={{ color: "var(--mid-gray)" }}>
-            Class list, then the mid-term or the end-of-term marks for the lesson you teach.
+            {nursery
+              ? "Class list, then the nursery bulletin for the term you choose."
+              : "Class list, then the mid-term or the end-of-term marks for the lesson you teach."}
           </p>
         </div>
         {!recording && (
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setRecording("midterm")} className="h-11"
               style={{ backgroundColor: "var(--maroon)", color: "#FFFFFF" }}>
-              <ClipboardPen size={18} className="mr-2" /> Record mid-term
+              <ClipboardPen size={18} className="mr-2" /> {nursery ? "Record bulletin" : "Record mid-term"}
             </Button>
-            <Button variant="outline" className="h-11" onClick={() => setRecording("endterm")}
-              style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
-              Record end of term
-            </Button>
+            {!nursery && (
+              <Button variant="outline" className="h-11" onClick={() => setRecording("endterm")}
+                style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>
+                Record end of term
+              </Button>
+            )}
             <Button variant="outline" className="h-11"
               onClick={() => navigate(`/teacher/class/${classId}/attendance?name=${encodeURIComponent(className)}`)}
               style={{ color: "var(--maroon)", borderColor: "var(--maroon)" }}>

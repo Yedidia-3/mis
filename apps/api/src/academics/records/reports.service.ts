@@ -92,13 +92,25 @@ export class ReportsService {
   }
 
   private yearScoped(kind: string): boolean {
-    return kind === 'nursery' || kind === 'end_of_year';
+    return kind === 'end_of_year';
+  }
+
+  /** A nursery bulletin is one term, so it may carry a term id. Older cards may not. */
+  private async allowNurseryTermCards() {
+    await this.db.query(`ALTER TABLE report_cards DROP CONSTRAINT IF EXISTS chk_report_cards_term`);
+    await this.db.query(`
+      ALTER TABLE report_cards ADD CONSTRAINT chk_report_cards_term CHECK (
+        (kind = 'end_of_year' AND term_id IS NULL)
+        OR (kind = 'nursery')
+        OR (kind IN ('mid_term', 'end_of_term') AND term_id IS NOT NULL)
+      )
+    `);
   }
 
   async buildClass(classId: number, kind: ReportKind, termId?: number) {
     const printed = this.assertKind(kind);
     const cls = await this.loadClass(classId);
-    if (printed === 'nursery') return this.buildNursery(cls);
+    if (printed === 'nursery') return this.buildNursery(cls, termId);
     if (printed === 'end_of_term') return this.buildEndOfTerm(cls, termId);
     if (printed === 'end_of_year') return this.buildAnnual(cls);
     return this.buildMidterm(cls, termId);
@@ -208,35 +220,36 @@ export class ReportsService {
     };
   }
 
-  private async buildNursery(cls: any) {
+  private async buildNursery(cls: any, termId?: number) {
     if (cls.band !== 'nursery') {
       throw new BadRequestException('Only a nursery class uses this bulletin');
     }
+    if (!termId) throw new BadRequestException('Choose a term');
     const issues: Issue[] = [];
     const roster = await this.roster(cls.id);
     if (!roster.length) issues.push({ level: 'blocking', message: 'This class has no pupils' });
 
-    const terms: TermRow[] = await this.db.query(
+    const term = await this.loadTerm(termId, cls.academic_year_id);
+    const yearTerms: TermRow[] = await this.db.query(
       `SELECT id, name, sequence, status, academic_year_id, end_date::text AS end_date
-       FROM terms WHERE academic_year_id = $1 AND sequence BETWEEN 1 AND 3
+       FROM terms WHERE academic_year_id = $1
        ORDER BY sequence ASC`,
       [cls.academic_year_id],
     );
-    if (!terms.length) issues.push({ level: 'blocking', message: 'Set up the three terms before printing the nursery bulletin' });
 
     const ids = roster.map((s: any) => s.id);
-    const ratings: any[] = ids.length && terms.length
+    const ratings: any[] = ids.length
       ? await this.db.query(
           `SELECT term_id, student_id, subject_code, rating FROM nursery_ratings
-           WHERE student_id = ANY($1) AND term_id = ANY($2)`,
-          [ids, terms.map((t) => t.id)],
+           WHERE student_id = ANY($1) AND term_id = $2`,
+          [ids, term.id],
         )
       : [];
-    const observations: any[] = ids.length && terms.length
+    const observations: any[] = ids.length
       ? await this.db.query(
           `SELECT term_id, student_id, observation FROM nursery_observations
-           WHERE student_id = ANY($1) AND term_id = ANY($2)`,
-          [ids, terms.map((t) => t.id)],
+           WHERE student_id = ANY($1) AND term_id = $2`,
+          [ids, term.id],
         )
       : [];
     const decisions: any[] = ids.length
@@ -248,14 +261,13 @@ export class ReportsService {
       : [];
 
     const expected = NURSERY_SUBJECTS.length;
-    const openTerms = terms.filter((t) => t.status === 'active' || t.status === 'closed');
-    for (const term of openTerms) {
-      const filled = new Set(ratings.filter((r) => r.term_id === term.id).map((r) => r.student_id));
+    if (term.status === 'active' || term.status === 'closed') {
+      const filled = ratings.length > 0;
       const blankPupils = roster.filter((st: any) => {
-        const count = ratings.filter((r) => r.term_id === term.id && r.student_id === st.id).length;
+        const count = ratings.filter((r) => r.student_id === st.id).length;
         return count < expected;
       });
-      if (blankPupils.length && !filled.size) {
+      if (blankPupils.length && !filled) {
         issues.push({ level: 'warning', message: `No colours recorded in ${term.name}` });
       } else if (blankPupils.length) {
         issues.push({
@@ -266,23 +278,20 @@ export class ReportsService {
     }
 
     const students = roster.map((st: any) => {
-      const termBlocks = [1, 2, 3].map((sequence) => {
-        const term = terms.find((t) => t.sequence === sequence);
-        const mine = term ? ratings.filter((r) => r.term_id === term.id && r.student_id === st.id) : [];
-        const byCode: Record<string, string | null> = {};
-        for (const subject of NURSERY_SUBJECTS) {
-          byCode[subject.code] = mine.find((r) => r.subject_code === subject.code)?.rating ?? null;
-        }
-        const observation = term
-          ? observations.find((o) => o.term_id === term.id && o.student_id === st.id)?.observation ?? ''
-          : '';
-        return { sequence, name: term?.name ?? `Term ${sequence}`, ratings: byCode, observation };
-      });
-      const blanks = openTerms.reduce((n, term) => {
-        const block = termBlocks.find((b) => b.sequence === term.sequence);
-        return n + Object.values(block?.ratings ?? {}).filter((v) => !v).length;
-      }, 0);
-      const recorded = termBlocks.reduce((n, b) => n + Object.values(b.ratings).filter(Boolean).length, 0);
+      const mine = ratings.filter((r) => r.student_id === st.id);
+      const byCode: Record<string, string | null> = {};
+      for (const subject of NURSERY_SUBJECTS) {
+        byCode[subject.code] = mine.find((r) => r.subject_code === subject.code)?.rating ?? null;
+      }
+      const observation = observations.find((o) => o.student_id === st.id)?.observation ?? '';
+      const termBlocks = [{
+        sequence: term.sequence,
+        name: term.name,
+        ratings: byCode,
+        observation,
+      }];
+      const blanks = Object.values(byCode).filter((v) => !v).length;
+      const recorded = expected - blanks;
       const decision = decisions.find((d) => d.student_id === st.id)?.decision ?? null;
       const flags = blanks ? [`${blanks} colour${blanks === 1 ? '' : 's'} still blank`] : [];
       return {
@@ -292,7 +301,7 @@ export class ReportsService {
         subjects: [] as { points: MarkCell }[],
         nursery: { terms: termBlocks, decision },
         total: recorded,
-        max_total: expected * Math.max(openTerms.length, 1),
+        max_total: expected,
         percentage: null,
         position: null,
         class_size: roster.length,
@@ -316,9 +325,9 @@ export class ReportsService {
         email: 'jericho.school@yahoo.fr',
         title: 'BULLETIN SCOLAIRE DE LA MATERNELLE',
         academic_year: cls.academic_year_name,
-        date: kigaliToday(),
-        term: null,
-        terms: terms.map((t) => ({ id: t.id, name: t.name, sequence: t.sequence, status: t.status })),
+        date: term.end_date || kigaliToday(),
+        term: { id: term.id, name: term.name, sequence: term.sequence, status: term.status },
+        terms: yearTerms.map((t) => ({ id: t.id, name: t.name, sequence: t.sequence, status: t.status })),
         areas: NURSERY_AREAS,
         class: {
           id: cls.id,
@@ -613,7 +622,7 @@ export class ReportsService {
        FROM terms WHERE academic_year_id = $1 ORDER BY sequence ASC`,
       [year.id],
     );
-    const needsTerm = printed === 'mid_term' || printed === 'end_of_term';
+    const needsTerm = printed === 'mid_term' || printed === 'end_of_term' || printed === 'nursery';
     if (needsTerm && !termId) {
       return { academic_year: year, terms, sections: [] };
     }
@@ -672,6 +681,7 @@ export class ReportsService {
     user: User,
   ) {
     const printed = this.assertKind(dto.kind);
+    if (printed === 'nursery') await this.allowNurseryTermCards();
     const termId = this.yearScoped(printed) ? undefined : dto.term_id;
     const built = await this.buildClass(dto.class_id, printed, termId);
 

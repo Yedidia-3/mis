@@ -31,12 +31,12 @@ export class ReportListQueryDto {
   term_id?: number;
 }
 
-/** Nursery and the annual report cover the year. Mid-term and end of term are one term. */
+/** The annual report covers the year. Nursery, mid-term and end of term are one term. */
 export class ReportQueryDto {
   @IsIn(['mid_term', 'nursery', 'end_of_term', 'end_of_year'], KIND_MESSAGE)
   kind: ReportKind;
 
-  @ValidateIf((o) => o.kind === 'mid_term' || o.kind === 'end_of_term')
+  @ValidateIf((o) => o.kind === 'mid_term' || o.kind === 'end_of_term' || o.kind === 'nursery')
   @Type(() => Number)
   @IsInt(TERM_MESSAGE)
   @Min(1, TERM_MESSAGE)
@@ -53,7 +53,7 @@ export class GenerateReportsDto {
   @IsIn(['mid_term', 'nursery', 'end_of_term', 'end_of_year'], KIND_MESSAGE)
   kind: ReportKind;
 
-  @ValidateIf((o) => o.kind === 'mid_term' || o.kind === 'end_of_term')
+  @ValidateIf((o) => o.kind === 'mid_term' || o.kind === 'end_of_term' || o.kind === 'nursery')
   @IsInt(TERM_MESSAGE)
   @Min(1, TERM_MESSAGE)
   @Max(RULES.ID_MAX, TERM_MESSAGE)
