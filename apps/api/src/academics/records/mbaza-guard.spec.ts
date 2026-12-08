@@ -157,15 +157,24 @@ describe('mbaza guards', () => {
   });
 
   it('answers a greeting in kind, and names who improved most', () => {
-    for (const line of ['hi', 'What up?', "Hey, how're you?", 'Bonjour', 'Murakoze']) {
+    for (const line of [
+      'hi', 'Howdy?', 'What up?', "Hey, how're you?", 'Bonjour', 'Murakoze',
+      "what's good?", 'wsg', 'gm', 'You alright?', 'Mwaramutse', 'Habari yako',
+      "what's popping", 'heyyyy', 'Salam alaikum', 'Mambo', 'Coucou', 'Good evening, sir',
+    ]) {
       const read = readQuestion(line);
-      expect('greeting' in read).toBe(true);
+      expect({ line, greeting: 'greeting' in read }).toEqual({ line, greeting: true });
       const answer = answerFromRecords(line, brief);
       expect(answer).not.toContain('does not ask');
       expect(answer.length).toBeGreaterThan(20);
     }
+    expect(answerFromRecords('Howdy?', brief)).toContain('Hello.');
     expect(answerFromRecords("Hey, how're you?", brief)).toContain("I'm well");
     expect(answerFromRecords('What up?', brief)).toContain("I'm here");
+    expect(answerFromRecords('Good night', brief)).toContain('Goodbye.');
+    expect('greeting' in readQuestion('how are the classes doing')).toBe(false);
+    const morning = readQuestion('good morning who is the best performer');
+    expect('reading' in morning && morning.reading.interests).toContain('best_performer');
     const improved = readQuestion('Who is most improved?');
     expect('reading' in improved && improved.reading.interests).toEqual(['most_improved']);
     expect(answerMostImproved({

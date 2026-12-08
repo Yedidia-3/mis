@@ -89,26 +89,119 @@ export const MBAZA_CAN =
 const SOCIAL_OFFER =
   'I read transcripts and performance for the records your account is allowed to see. Ask who is doing best, who improved most, which subject is weakest, or how the classes compare.';
 
-const HELLO_WORD = '(?:good morning|good afternoon|good evening|good day|hello+|hi+|hey+|hiya|yo+|hola|salut|bonjour|bonsoir|muraho|mwaramutse|mwiriwe|bite)';
-const HOW_WORD = "(?:how are you(?: doing)?|how're you|howre you|how you doing|how is it going|how's it going|hows it going|how do you do|comment allez vous|comment vas tu|comment ca va|ca va|amakuru)";
-const UP_WORD = "(?:what's up|whats up|what up|wassup|sup|whaddup)";
+type SocialKind = 'hello' | 'well' | 'up' | 'thanks' | 'bye' | 'help';
+
+/** Whole-message greetings only. A transcript question that merely starts with hello is not one of these. */
+const SOCIAL_PHRASES: [SocialKind, string[]][] = [
+  ['hello', [
+    'hello', 'helloo', 'hi', 'hii', 'hey', 'heyy', 'heya', 'heyo', 'hiya', 'holla', 'holler', 'yo', 'yoo', 'ayo', 'ayoo',
+    'howdy', 'howdy yall', "howdy y'all", 'hey yall', "hey y'all", 'hi yall', "hi y'all",
+    'good morning', 'good afternoon', 'good evening', 'good day', 'morning', 'mornin', 'afternoon', 'evening', 'evenin',
+    'gm', 'greetings', 'salutations', 'top of the morning', 'top of the morning to you',
+    'welcome', 'nice to meet you', 'pleased to meet you', 'good to see you', 'nice to see you', 'long time no see',
+    "it's a pleasure to meet you", 'pleasure to meet you',
+    'gday', "g'day", 'gidday',
+    'hola', 'buenos dias', 'buenas tardes', 'buenas noches', 'que tal', 'como estas',
+    'bonjour', 'bonsoir', 'salut', 'coucou', 'allo', 'rebonjour', 'enchante', 'enchantee', 'ravi de vous rencontrer',
+    'muraho', 'uraho', 'mwaramutse', 'waramutse', 'mwaramutseho', 'waramutseho', 'mwiriwe', 'wiriwe', 'mwiriweho', 'wiriweho', 'mwiriwe neza',
+    'komera', 'murakaza neza', 'bwakeye',
+    'habari', 'habari za asubuhi', 'habari za mchana', 'habari za jioni', 'jambo', 'shikamoo', 'mambo', 'asubuhi njema', 'karibu',
+    'salam', 'salaam', 'marhaba', 'assalamu alaikum', 'assalamu alaykum', 'asalamu alaikum', 'salam alaikum', 'salaam alaikum', 'peace be upon you',
+    'e kaaro', 'e kaasan', 'e ku irole',
+  ]],
+  ['well', [
+    'how are you', 'how are you doing', 'how are you doin', "how're you", 'howre you', 'how you doing', 'how you doin',
+    'how ya doing', 'how ya doin', 'how do you do', 'how have you been', "how've you been", 'howve you been',
+    'how is it going', "how's it going", 'hows it going', "how's it goin", 'hows it goin',
+    'how are things', "how's things", 'hows things', "how's life", 'hows life', "how's everything", 'hows everything',
+    "how's your day", 'hows your day', "how's your day going", 'how are you today',
+    'you good', 'you alright', 'you all right', 'you okay', 'you ok', 'alright', 'all right', 'you doing good', 'you doing okay',
+    'hru', 'hyd', 'hbu', 'wbu',
+    'ca va', 'comment ca va', 'comment allez vous', 'comment vas tu', 'comment tu vas', 'ca va bien',
+    'amakuru', 'amakuru ki', 'amakuru yawe', 'umeze gute', 'mumeze gute', 'umeze neza', 'biri kugenda bite', 'bigenda bite',
+    'habari yako', 'habari gani', 'uko aje', 'u hali gani', 'm hali gani', 'hujambo', 'hamjambo',
+    'how far', 'how you dey', 'how body', 'bawo', 'oli otya', 'wasuze otya',
+  ]],
+  ['up', [
+    "what's up", 'whats up', 'what up', 'wassup', 'wazzup', 'whassup', 'whaddup', 'sup', 'wsp', 'wsg',
+    "what's good", 'whats good', "what's goodie", 'whats goodie',
+    "what's happening", 'whats happening', "what's going on", 'whats going on', "what's new", 'whats new',
+    "what's popping", 'whats popping', "what's poppin", 'whats poppin',
+    "what's cracking", 'whats cracking', "what's crackin", 'whats crackin', "what's the word", 'whats the word', "what's the craic", 'whats the craic',
+    'what it do', 'what it is', 'wyd', 'ay up', 'now then', 'wotcha', 'ki kati', 'vipi', 'bite', 'bite se', 'bite sha', 'bite se sha', 'bite byanyu',
+  ]],
+  ['thanks', [
+    'thanks', 'thank you', 'thank u', 'thx', 'ty', 'tysm', 'cheers', 'much appreciated',
+    'thanks a lot', 'thank you a lot', 'thanks so much', 'thank you so much', 'thanks very much', 'thank you very much',
+    'merci', 'merci beaucoup', 'merci bien', 'murakoze', 'murakoze cyane', 'asante', 'asante sana',
+  ]],
+  ['bye', [
+    'bye', 'byee', 'goodbye', 'good bye', 'good night', 'goodnight', 'gn', 'see you', 'see you later', 'see you soon', 'see ya', 'later', 'catch you later', 'take care',
+    'au revoir', 'a bientot', 'a plus', 'a demain', 'bonne journee', 'bonne soiree', 'bonne nuit',
+    'murabeho', 'urabeho', 'mwirirwe', 'wirirwe', 'muramuke', 'ijoro ryiza', 'turongera',
+    'kwaheri', 'tutaonana', 'usiku mwema',
+  ]],
+  ['help', [
+    'help', 'menu', 'what can you do', 'who are you', 'what do you do', 'how can you help', 'how can you help me', 'what are you',
+  ]],
+];
+
+const SOCIAL_TABLE = new Map<string, SocialKind>();
+const HELLO_PREFIXES: string[] = [];
+for (const [kind, phrases] of SOCIAL_PHRASES) {
+  for (const phrase of phrases) {
+    SOCIAL_TABLE.set(phrase, kind);
+    if (kind === 'hello') HELLO_PREFIXES.push(phrase);
+  }
+}
+HELLO_PREFIXES.sort((a, b) => b.length - a.length);
+
+const SOCIAL_TAILS = ['you all', "y'all", 'yall', 'mbaza', 'assistant', 'bestie', 'everyone', 'people', 'friend', 'buddy', 'folks', 'there', 'guys', 'team', 'sir', 'madam', 'maam', 'mate', 'pal', 'boss', 'chief', 'fam', 'gang', 'gng', 'bro', 'sis', 'dear', 'all'];
+
+function stripTails(key: string): string {
+  let cursor = key;
+  for (let i = 0; i < 3; i += 1) {
+    const tail = SOCIAL_TAILS.find((item) => cursor.endsWith(` ${item}`));
+    if (!tail) break;
+    cursor = cursor.slice(0, -(tail.length + 1));
+  }
+  return cursor;
+}
+
+function stripLead(key: string): string {
+  const tail = SOCIAL_TAILS.find((item) => key === item || key.startsWith(`${item} `));
+  if (!tail) return key;
+  return key.slice(tail.length).trim();
+}
+
+function socialKind(key: string): SocialKind | null {
+  const bare = stripTails(key);
+  const direct = SOCIAL_TABLE.get(bare);
+  if (direct) return direct;
+  for (const prefix of HELLO_PREFIXES) {
+    if (!bare.startsWith(`${prefix} `)) continue;
+    const rest = stripTails(stripLead(bare.slice(prefix.length + 1)));
+    const restKind = SOCIAL_TABLE.get(rest);
+    if (restKind) return restKind;
+  }
+  return null;
+}
 
 /** A short hello, thanks, or "how are you". A longer passage is not a greeting. */
 export function socialAnswer(raw: string): string | null {
-  const key = plain(tidy(raw)).replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!key || key.length > 60) return null;
-  if (/^(?:thanks|thank you|thank u|cheers|asante|murakoze|merci)(?: a lot| so much| mbaza)?$/.test(key)) {
-    return `You are welcome. ${SOCIAL_OFFER}`;
-  }
-  if (/^(?:what can you do|who are you|help|what do you do|how can you help(?: me)?)$/.test(key)) {
-    return SOCIAL_OFFER;
-  }
-  const hello = `(?:${HELLO_WORD}(?: there| mbaza| assistant)?)`;
-  if (new RegExp(`^(?:${hello} )?${HOW_WORD}$`).test(key) || new RegExp(`^${hello} ${UP_WORD}$`).test(key)) {
-    return `Hello. I'm well, thank you. ${SOCIAL_OFFER}`;
-  }
-  if (new RegExp(`^${UP_WORD}$`).test(key)) return `I'm here. ${SOCIAL_OFFER}`;
-  if (new RegExp(`^${hello}$`).test(key)) return `Hello. ${SOCIAL_OFFER}`;
+  const key = plain(tidy(raw))
+    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/([a-z])\1{2,}/g, '$1$1');
+  if (!key || key.length > 80) return null;
+  const kind = socialKind(key);
+  if (kind === 'thanks') return `You are welcome. ${SOCIAL_OFFER}`;
+  if (kind === 'help') return SOCIAL_OFFER;
+  if (kind === 'well') return `Hello. I'm well, thank you. ${SOCIAL_OFFER}`;
+  if (kind === 'up') return `I'm here. ${SOCIAL_OFFER}`;
+  if (kind === 'hello') return `Hello. ${SOCIAL_OFFER}`;
+  if (kind === 'bye') return "Goodbye. I'll be here when you want a transcript or a performance figure.";
   return null;
 }
 
