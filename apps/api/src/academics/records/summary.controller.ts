@@ -41,6 +41,13 @@ class CompareQuery extends SummaryTermQuery {
   class_id?: number;
 }
 
+class InsightQuery extends CompareQuery {
+  @IsOptional()
+  @IsString()
+  @IsIn(['all', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6'])
+  level?: string;
+}
+
 class SummaryExportQuery extends SummaryTermQuery {
   @IsString()
   @IsIn(['pdf', 'xlsx'])
@@ -121,6 +128,12 @@ export class SummaryController {
   @Roles('teacher', 'dean', 'principal', 'super_admin')
   compare(@CurrentUser() user: User, @Query() query: CompareQuery) {
     return this.summaries.compare(user, query.term_id, query.class_id);
+  }
+
+  @Get('insights')
+  @Roles('teacher', 'dean', 'principal', 'super_admin')
+  insights(@CurrentUser() user: User, @Query() query: InsightQuery) {
+    return this.summaries.insights(user, query.term_id, query.level, query.class_id);
   }
 
   @Get('classes/:classId')

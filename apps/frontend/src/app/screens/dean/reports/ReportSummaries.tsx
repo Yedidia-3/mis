@@ -2,6 +2,7 @@ import { FileSpreadsheet, FileText, Loader2, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, BASE_URL } from "../../../../lib/api";
+import { AcademicInsights } from "../../../components/academic-insights";
 import { AverageChart, BandChart, ScaleComparison, SubjectChart } from "../../../components/analytics-charts";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../../components/academic";
 import { Button } from "../../../components/ui/button";
@@ -129,7 +130,7 @@ export function ReportSummaries() {
     <div className="space-y-8">
       <PageHeader
         title="Analytics"
-        subtitle={`Charts of learner performance, with the tables underneath · ${data.academic_year.name}${data.term ? ` · ${data.term.name}` : ""}`}
+        subtitle={`From the whole school down to one class · ${data.academic_year.name}${data.term ? ` · ${data.term.name}` : ""}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {data.terms?.length ? (
@@ -155,6 +156,8 @@ export function ReportSummaries() {
           </div>
         }
       />
+
+      {termId ? <AcademicInsights termId={termId} /> : null}
 
       {termId ? <ScaleComparison termId={termId} /> : null}
 

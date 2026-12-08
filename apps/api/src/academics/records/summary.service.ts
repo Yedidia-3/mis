@@ -19,6 +19,7 @@ import {
   scaleAverages,
   screenQuestion,
 } from './mbaza-guard';
+import { buildAcademicInsights } from './academic-insights';
 import { buildPerformanceCompare, COMPARE_SCALES } from './performance-compare';
 import { bandOf } from './school-band';
 
@@ -124,6 +125,11 @@ export class SummaryService {
       class_teacher_classes: classTeacherClasses,
       subject_performance: this.packTeacherSubjects(lessons),
     };
+  }
+
+  /** School, primary level, and class: best pupils, gains, weak spots, and term comparisons. */
+  async insights(user: User, termId?: number, level?: string, classId?: number) {
+    return buildAcademicInsights(this.db, user, { termId, level, classId });
   }
 
   /** Quiz, homework, exam, mid-term, and final exam, scoped to what this person teaches. */

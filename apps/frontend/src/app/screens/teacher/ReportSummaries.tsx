@@ -2,6 +2,7 @@ import { BookOpen, FileSpreadsheet, FileText, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api, BASE_URL } from "../../../lib/api";
+import { AcademicInsights } from "../../components/academic-insights";
 import { AverageChart, BandChart, ScaleComparison, SubjectChart } from "../../components/analytics-charts";
 import { EmptyState, ErrorState, Loading, PageHeader } from "../../components/academic";
 import { Button } from "../../components/ui/button";
@@ -108,8 +109,8 @@ export function TeacherReportSummaries() {
       <PageHeader
         title="Analytics"
         subtitle={data.term
-          ? `Charts for the courses you teach · ${data.term.name}`
-          : "Charts for the courses you teach"}
+          ? `Your classes, then one class · ${data.term.name}`
+          : "Your classes, then one class"}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {data.terms?.length ? (
@@ -140,11 +141,13 @@ export function TeacherReportSummaries() {
         }
       />
 
+      {termId ? <AcademicInsights termId={termId} /> : null}
+
       {termId ? <ScaleComparison termId={termId} /> : null}
 
       {!data.lessons.length && !data.class_teacher_classes.length ? (
-        <EmptyState icon={<BookOpen size={44} />} title="No mid-term marks for analytics yet">
-          Analytics appear after you record and save marks for your assigned lessons.
+        <EmptyState icon={<BookOpen size={44} />} title="No mid-term marks for these tables yet">
+          The tables below fill in after mid-term marks are saved. The reading above also uses quizzes, exams, and end-of-term marks.
         </EmptyState>
       ) : (
         <>
