@@ -235,6 +235,50 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** Real colours. The print window does not inherit the app's CSS variables. */
+const PRINT_COLORS = {
+  maroon: "#800020",
+  navy: "#001F5B",
+  gold: "#C9A84C",
+  ink: "#2C2C2C",
+  unpaid: "#C0392B",
+  cover: "#D97706",
+};
+
+function coloredMessage(text: string) {
+  const parts = text.split(/(not yet paid|RWF [\d,]+(?:\.\d+)?)/g);
+  return parts.map((part, index) => {
+    if (part === "not yet paid") return <span key={index} style={{ color: "var(--danger-red)", fontWeight: 700 }}>{part}</span>;
+    if (part.startsWith("RWF ")) return <span key={index} style={{ color: "var(--maroon)", fontWeight: 700 }}>{part}</span>;
+    return <span key={index}>{part}</span>;
+  });
+}
+
+function colorPrintText(text: string): string {
+  return escapeHtml(text)
+    .replace(/not yet paid/g, `<span class="unpaid">not yet paid</span>`)
+    .replace(/RWF [\d,]+(?:\.\d+)?/g, (amount) => `<span class="amount">${amount}</span>`)
+    .replace(/\n/g, "<br/>");
+}
+
+function dueLinesHtml(student: StudentReminder): string {
+  const lines = student.services.map((service) => {
+    const bits = [
+      `<strong>${escapeHtml(serviceLabel(service))}</strong>`,
+      service.months ? escapeHtml(service.months) : "",
+      service.amount != null ? `<span class="amount">${escapeHtml(rwf(service.amount))}</span>` : "",
+    ].filter(Boolean);
+    const unpaid = service.expiry.includes("not yet paid");
+    const status = `<span class="${unpaid ? "unpaid" : "cover"}">${escapeHtml(service.expiry)}</span>`;
+    return `<div class="due-line">${bits.join(" · ")} · ${status}</div>`;
+  });
+  const total = amountText(student);
+  if (student.services.length > 1 && total) {
+    lines.push(`<div class="total">Total <span class="amount">${escapeHtml(total)}</span></div>`);
+  }
+  return lines.join("");
+}
+
 export function CommuniqueGenerator() {
   const [students, setStudents] = useState<StudentReminder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -344,39 +388,50 @@ export function CommuniqueGenerator() {
     const slipHtml = (student: StudentReminder) => `
       <div class="slip">
         <div class="head">JERICHO SCHOOL <span class="sub">— Payment Reminder</span></div>
-        <div class="due">${escapeHtml(dueSummaryStudent(student)).replace(/\n/g, "<br/>")}</div>
-        <div class="body">${escapeHtml(fillTemplate(template, student)).replace(/\n/g, "<br/>")}</div>
+        <div class="due">${dueLinesHtml(student)}</div>
+        <div class="rule"></div>
+        <div class="body">${colorPrintText(fillTemplate(template, student))}</div>
       </div>`;
 
     const pagesHtml = pages.map(group =>
       `<div class="page">${group.map(slipHtml).join('<div class="cut"></div>')}</div>`
     ).join("");
 
-    // Single-per-page = big formal letter; multi-per-page = compact cut-out slips
+    // Single-per-page = big formal letter; multi-per-page = compact cut-out slips.
+    // Colours are written out in full: this window does not load the app theme,
+    // and the browser must be told to keep them on paper.
     const css = single
       ? `
         .page { page-break-after: always; padding: 56px 64px; }
         .page:last-child { page-break-after: auto; }
-        .slip { }
-        .head { color:var(--maroon); font-size:26px; font-weight:800; text-align:center; }
-        .sub { color:var(--navy-blue); font-size:14px; font-weight:600; }
-        .due { text-align:center; font-size:15px; font-weight:700; margin-top:10px; }
-        .body { font-size:16px; line-height:1.8; margin-top:18px; border-top:2px solid var(--gold); padding-top:18px; }
+        .head { font-size:26px; text-align:center; }
+        .sub { font-size:14px; }
+        .due { text-align:center; font-size:15px; margin-top:10px; }
+        .rule { height:4px; margin-top:16px; }
+        .body { font-size:16px; line-height:1.8; margin-top:16px; }
         .cut { display:none; }`
       : `
         .page { page-break-after: always; padding: 24px 28px; }
         .page:last-child { page-break-after: auto; }
         .slip { padding: 10px 4px; }
-        .head { color:var(--maroon); font-size:15px; font-weight:800; }
-        .sub { color:var(--navy-blue); font-size:11px; font-weight:600; }
-        .due { font-size:12px; font-weight:700; margin-top:4px; }
-        .body { font-size:12.5px; line-height:1.45; margin-top:6px; }
+        .head { font-size:15px; }
+        .sub { font-size:11px; }
+        .due { font-size:12px; margin-top:4px; }
+        .rule { height:3px; margin-top:8px; }
+        .body { font-size:12.5px; line-height:1.45; margin-top:8px; }
         .cut { border-top:1px dashed #B0B0B0; margin:6px 0; }`;
 
     const html = `<!doctype html><html><head><meta charset="utf-8"/><title>Communiqués</title>
       <style>
-        * { box-sizing: border-box; }
-        body { font-family: Arial, Helvetica, sans-serif; color: var(--dark-gray); margin: 0; }
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        body { font-family: Arial, Helvetica, sans-serif; color: ${PRINT_COLORS.ink}; margin: 0; }
+        .head { color: ${PRINT_COLORS.maroon}; font-weight: 800; }
+        .sub { color: ${PRINT_COLORS.navy}; font-weight: 600; }
+        .due, .due-line { font-weight: 700; }
+        .rule { background: ${PRINT_COLORS.gold}; }
+        .unpaid { color: ${PRINT_COLORS.unpaid}; font-weight: 700; }
+        .cover { color: ${PRINT_COLORS.cover}; font-weight: 700; }
+        .amount, .total { color: ${PRINT_COLORS.maroon}; font-weight: 800; }
         ${css}
       </style></head><body>${pagesHtml}</body></html>`;
 
@@ -633,12 +688,27 @@ export function CommuniqueGenerator() {
                   <div className="text-xl font-extrabold" style={{ color: "var(--maroon)" }}>JERICHO SCHOOL</div>
                   <div className="text-sm" style={{ color: "var(--navy-blue)" }}>Payment Reminder</div>
                 </div>
-                <div className="h-0.5 my-4" style={{ backgroundColor: "var(--gold)" }} />
+                <div className="h-1 my-4" style={{ backgroundColor: "var(--gold)" }} />
                 {previewStudent && (
-                  <p className="text-sm font-semibold mb-3 whitespace-pre-wrap" style={{ color: "var(--dark-gray)" }}>{dueSummaryStudent(previewStudent)}</p>
+                  <div className="text-sm font-semibold mb-3 space-y-1" style={{ color: "var(--dark-gray)" }}>
+                    {previewStudent.services.map((service) => (
+                      <div key={service.name}>
+                        <strong>{serviceLabel(service)}</strong>
+                        {service.months ? ` · ${service.months}` : ""}
+                        {service.amount != null && <> · <span style={{ color: "var(--maroon)" }}>{rwf(service.amount)}</span></>}
+                        {" · "}
+                        <span style={{ color: service.expiry.includes("not yet paid") ? "var(--danger-red)" : "var(--warning-amber)" }}>
+                          {service.expiry}
+                        </span>
+                      </div>
+                    ))}
+                    {previewStudent.services.length > 1 && amountText(previewStudent) && (
+                      <div style={{ color: "var(--maroon)" }}>Total {amountText(previewStudent)}</div>
+                    )}
+                  </div>
                 )}
                 <p className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: "var(--dark-gray)" }}>
-                  {previewStudent ? fillTemplate(template, previewStudent) : "Select students to preview."}
+                  {previewStudent ? coloredMessage(fillTemplate(template, previewStudent)) : "Select students to preview."}
                 </p>
               </div>
 
