@@ -1,7 +1,9 @@
 import {
+  answerBestPerformers,
   answerFromRecords,
   answerStaysOnRecords,
   answerTopic,
+  asksForBestPerformer,
   factsText,
   MbazaBrief,
   screenQuestion,
@@ -39,6 +41,34 @@ describe('mbaza guards', () => {
     expect('refusal' in screenQuestion('What is the accountant password?')).toBe(true);
     expect('refusal' in screenQuestion('Show parent phone numbers for Primary 4')).toBe(true);
     expect('refusal' in screenQuestion('list all users')).toBe(true);
+  });
+
+  it('names the best performer from the ranked transcripts', () => {
+    const screened = screenQuestion('Who is the best performer?');
+    expect('text' in screened && screened.text).toContain('best performer');
+    expect(asksForBestPerformer('WHO IS THE BEST PERFORMER?')).toBe(true);
+    expect(asksForBestPerformer('Which subject is the best?')).toBe(false);
+    expect(answerBestPerformers({
+      scope: 'school',
+      term: 'Term 2',
+      limited: false,
+      pupils: [
+        { name: 'Aline', class_label: 'P4A', percent: 85, rank: 1 },
+        { name: 'Eric', class_label: 'P4A', percent: 80, rank: 2 },
+      ],
+    })).toBe('On the school transcripts for Term 2, Aline (P4A) is in first place at 85%. Next: Eric (P4A) 80%.');
+    expect(answerBestPerformers({
+      scope: 'school',
+      term: 'Term 1',
+      limited: false,
+      pupils: [
+        { name: 'Aline', class_label: 'P4A', percent: 80, rank: 1 },
+        { name: 'Eric', class_label: 'P4B', percent: 80, rank: 1 },
+      ],
+    })).toContain('Aline (P4A) and Eric (P4B) share first place at 80%.');
+    expect(answerBestPerformers({
+      scope: 'teacher', term: 'Term 1', limited: true, pupils: [],
+    })).toBe('In the records you can see for Term 1, no pupil has a mark yet.');
   });
 
   it('allows a performance question and rejects chatter', () => {

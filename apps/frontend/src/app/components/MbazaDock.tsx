@@ -5,6 +5,7 @@ import { api } from "../../lib/api";
 import mascot from "../../assets/mbaza.jpg";
 
 const TOPICS = [
+  { id: "best_performer", title: "Best performer", detail: "Who is in first place on the transcripts you can see." },
   { id: "weakest_subject", title: "Weakest subject", detail: "The lowest subject on the transcripts you can see." },
   { id: "strongest_subject", title: "Strongest subject", detail: "The highest subject on those same transcripts." },
   { id: "class_averages", title: "Class averages", detail: "How each class in your records is averaging." },
@@ -151,7 +152,7 @@ export function MbazaDock({ role }: { role: string }) {
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 maxLength={400}
-                placeholder="Ask about a subject, class, or average"
+                placeholder="Ask who the best performer is"
                 className="h-11 flex-1 rounded-xl border px-3 text-sm outline-none"
                 style={{ borderColor: "var(--border)", color: "var(--dark-gray)" }}
               />

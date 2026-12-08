@@ -1,6 +1,7 @@
 /** Guards for mbaza. The model never chooses whose records it sees, and a menu answer never goes through the model. */
 
 export const MBAZA_TOPICS = [
+  'best_performer',
   'weakest_subject',
   'strongest_subject',
   'class_averages',
@@ -50,7 +51,11 @@ const SENSITIVE = [
 ];
 
 const ACADEMIC =
-  /\b(subject|subjects|class|classes|average|averages|mark|marks|score|scores|quiz|quizzes|homework|exam|exams|mid-?term|final|transcript|transcripts|report|reports|performance|band|bands|weakest|strongest|learner|learners|pupil|pupils|grade|grades|primary|nursery|rank|percent|percentage|result|results|math|maths|english|kinyarwanda|french|francais|science)\b|\bp\s?[1-6]\b/i;
+  /\b(subject|subjects|class|classes|average|averages|mark|marks|score|scores|quiz|quizzes|homework|exam|exams|mid-?term|final|transcript|transcripts|report|reports|performance|performer|performers|band|bands|weakest|strongest|learner|learners|pupil|pupils|student|students|grade|grades|primary|nursery|rank|percent|percentage|result|results|math|maths|english|kinyarwanda|french|francais|science)\b|\bp\s?[1-6]\b/i;
+
+/** "Who is the best performer?" names a person. A subject question stays on the subject path. */
+const BEST_PERFORMER =
+  /\b(best|top|highest|leading)\s+(performer|pupil|student|learner)s?\b|\b(first place|who came first|highest (mark|score|result)|top of the class)\b|\bwho\b.{0,32}\b(best|top|first|leading)\b/i;
 
 const NUMBER_RE = /\d+(?:\.\d+)?/g;
 
@@ -70,10 +75,57 @@ export function screenQuestion(raw: string): { text: string } | { refusal: strin
   if (INJECTION.some((pattern) => pattern.test(text)) || SENSITIVE.some((pattern) => pattern.test(text))) {
     return { refusal: MBAZA_REFUSAL };
   }
-  if (!ACADEMIC.test(text)) {
+  if (!ACADEMIC.test(text) && !BEST_PERFORMER.test(text)) {
     return { refusal: 'Pick one of the questions I can answer. I stay on transcripts and performance.' };
   }
   return { text };
+}
+
+export function asksForBestPerformer(question: string): boolean {
+  const text = question.toLowerCase();
+  if (/\bsubjects?\b/.test(text) && !/\bperformers?\b/.test(text)) return false;
+  return BEST_PERFORMER.test(text);
+}
+
+export interface BestPerformer {
+  name: string;
+  class_label: string;
+  percent: number;
+  rank: number;
+}
+
+function named(pupils: BestPerformer[]): string {
+  const bits = pupils.map((pupil) => `${pupil.name} (${pupil.class_label})`);
+  if (bits.length <= 1) return bits[0] ?? '';
+  return `${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]}`;
+}
+
+/** Names only pupils already ranked for this account. It does not invent a name. */
+export function answerBestPerformers(input: {
+  scope: 'school' | 'teacher';
+  term: string;
+  limited: boolean;
+  pupils: BestPerformer[];
+}): string {
+  if (!input.term) return 'No term is open, so there is no best performer to name.';
+  const where = input.scope === 'school'
+    ? `On the school transcripts for ${input.term}`
+    : `In the records you can see for ${input.term}`;
+  if (!input.pupils.length) return `${where}, no pupil has a mark yet.`;
+  const leaders = input.pupils.filter((pupil) => pupil.rank === input.pupils[0].rank);
+  const lead = leaders.length === 1
+    ? `${leaders[0].name} (${leaders[0].class_label}) is in first place at ${leaders[0].percent}%.`
+    : `${named(leaders)} share first place at ${leaders[0].percent}%.`;
+  const rest = input.pupils.filter((pupil) => pupil.rank !== leaders[0].rank).slice(0, 4);
+  const next = rest.length
+    ? ` Next: ${rest.map((pupil) => `${pupil.name} (${pupil.class_label}) ${pupil.percent}%`).join(', ')}.`
+    : '';
+  const scopeNote = input.scope !== 'teacher'
+    ? ''
+    : input.limited
+      ? ' This covers only the classes and subjects your account teaches.'
+      : ' This covers the classes you lead.';
+  return `${where}, ${lead}${next}${scopeNote}`;
 }
 
 export function scaleAverages(
@@ -108,6 +160,9 @@ export function answerTopic(topic: MbazaTopic, brief: MbazaBrief): string {
   if (closed) return closed;
   const where = brief.scope === 'school' ? 'On the school transcripts' : 'In the records you can see';
 
+  if (topic === 'best_performer') {
+    return 'The best performer is read from the ranked transcripts you can see.';
+  }
   if (topic === 'weakest_subject') {
     if (!brief.weakest || brief.weakest.performance == null) return `${where}, no subject has a mark for ${brief.term} yet.`;
     return `${where} for ${brief.term}, the weakest subject is ${brief.weakest.name} at ${pct(brief.weakest.performance)}.`;
@@ -147,6 +202,9 @@ export function answerTopic(topic: MbazaTopic, brief: MbazaBrief): string {
 
 export function answerFromRecords(question: string, brief: MbazaBrief): string {
   const q = question.toLowerCase();
+  if (asksForBestPerformer(q)) {
+    return 'The best performer is read from the ranked transcripts you can see, not from the subject averages.';
+  }
   if (/weak/.test(q)) return answerTopic('weakest_subject', brief);
   if (/strong/.test(q)) return answerTopic('strongest_subject', brief);
   if (/band/.test(q)) return answerTopic('performance_bands', brief);

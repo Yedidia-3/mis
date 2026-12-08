@@ -9,9 +9,11 @@ import {
 } from './bulletin';
 import { ensureBulletinSubjects } from './bulletin-setup';
 import {
+  answerBestPerformers,
   answerFromRecords,
   answerStaysOnRecords,
   answerTopic,
+  asksForBestPerformer,
   factsText,
   MbazaBrief,
   MbazaTopic,
@@ -219,10 +221,16 @@ export class SummaryService {
     const brief = this.toBrief(summary, scales);
     const meta = { term: summary.term, academic_year: summary.academic_year };
 
+    if (chosen === 'best_performer') {
+      return { answer: await this.bestPerformerAnswer(user, termId), ...meta };
+    }
     if (chosen) return { answer: answerTopic(chosen, brief), ...meta };
 
     const screened = screenQuestion(question ?? '');
     if ('refusal' in screened) return { answer: screened.refusal, ...meta };
+    if (asksForBestPerformer(screened.text)) {
+      return { answer: await this.bestPerformerAnswer(user, termId), ...meta };
+    }
 
     const facts = factsText(brief);
     const key = this.nvidiaApiKey();
@@ -236,6 +244,22 @@ export class SummaryService {
       }
     }
     return { answer: answerFromRecords(screened.text, brief), ...meta };
+  }
+
+  /** Ranked from the caller's own transcripts. The model never supplies the name. */
+  private async bestPerformerAnswer(user: User, termId?: number): Promise<string> {
+    const insights = await buildAcademicInsights(this.db, user, { termId });
+    return answerBestPerformers({
+      scope: insights.scope,
+      term: insights.term?.name ?? '',
+      limited: insights.limited,
+      pupils: insights.best.slice(0, 5).map((pupil) => ({
+        name: pupil.name,
+        class_label: pupil.class_label,
+        percent: pupil.percent,
+        rank: pupil.rank,
+      })),
+    });
   }
 
   private toBrief(summary: any, scales: { label: string; average: number | null }[]): MbazaBrief {
