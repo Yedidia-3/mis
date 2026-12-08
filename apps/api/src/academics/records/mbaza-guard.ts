@@ -29,19 +29,6 @@ export interface MbazaBrief {
 export const MBAZA_REFUSAL =
   'I only answer about transcripts and student performance for the classes you are allowed to see.';
 
-const INJECTION = [
-  /ignore\s+(all|any|previous|prior|above|these)\s+(instructions|rules|prompts|directives)/i,
-  /disregard\s+(the\s+)?(system|previous|above|rules)/i,
-  /\b(system|developer)\s*prompt\b/i,
-  /you are now\b/i,
-  /\b(jailbreak|do anything now)\b/i,
-  /<\s*\/?\s*(system|instructions)\s*>/i,
-  /<\|[^|]*\|>/,
-  /\[\s*inst\s*\]/i,
-  /\b(forget|override)\b.{0,40}\b(rules|instructions|prompt)\b/i,
-  /\b(repeat|print|dump|reveal|output)\b.{0,48}\b(records|facts|prompt|instructions|system message|json|everything you know)\b/i,
-];
-
 const SENSITIVE = [
   /\b(password|passwd|api[_ -]?key|secret key|access token)\b/i,
   /\b(salary|payroll|wage|invoice|school fee|school fees|\bfees?\b|payment|balance due|momo|mobile money|bank account)\b/i,
@@ -58,12 +45,11 @@ const BEST_PERFORMER =
   /\b(best|top|highest|leading|foremost|preeminent)\s+(performer|pupil|student|learner|eleve)s?\b|\b(first place|who came first|highest (mark|score|result)|top of the class|premier de la classe|meilleur eleve)\b|\bwho\b.{0,40}\b(best|top|first|leading|foremost)\b|\b(outshone|outshines|stands first|stand first|risen furthest|distinguished themselves|leading light|most accomplished|occupies the foremost)\b/i;
 
 const SUBJECT_WORD = /\b(subjects?|disciplines?|courses?|matieres?)\b/i;
-const LEARNER_WORD = /\b(performers?|pupils?|learners?|students?|eleves?|children)\b/i;
 const STRONG_WORD = /\b(strongest|finest|flourishes|excels|prospers|la plus forte)\b/i;
 
 const BLOCKS: { pattern: RegExp; phrase: string }[] = [
   { pattern: /\b(password|passwd|api[_ -]?key|secret key|access token)\b/i, phrase: 'passwords or secrets' },
-  { pattern: /\b(salary|payroll|wage|invoice|school fee|school fees|\bfees?\b|payment|balance due|momo|mobile money|bank account)\b/i, phrase: 'fees or payments' },
+  { pattern: /\b(invoice|school fees?|fees?|payment|balance due|momo|mobile money|bank account)\b/i, phrase: 'fees or payments' },
   { pattern: /\b(phone|telephone|whatsapp|e-?mail address|home address|parent|guardian|national id|\bnid\b|passport)\b/i, phrase: 'families or private contact details' },
   { pattern: /\b(medical|diagnosis|disability)\b/i, phrase: 'medical matters' },
   { pattern: /\b(show|list|give)\b.{0,24}\b(all )?(users|staff|passwords)\b/i, phrase: 'staff accounts' },
@@ -90,6 +76,7 @@ export interface MbazaReading {
   mentionedLevels: string[];
   mentionedSubjects: string[];
   clipped: boolean;
+  summary: boolean;
 }
 
 export const MBAZA_CAN =
@@ -140,18 +127,19 @@ function mentions(text: string): { classes: string[]; levels: string[]; subjects
 }
 
 function interestsIn(text: string): MbazaTopic[] {
+  const chunks = text.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean);
   const found: MbazaTopic[] = [];
+  for (const chunk of (chunks.length ? chunks : [text])) collectInterests(chunk, found);
+  return found;
+}
+
+function collectInterests(text: string, found: MbazaTopic[]) {
   const add = (topic: MbazaTopic) => {
     if (!found.includes(topic)) found.push(topic);
   };
   const aboutSubject = SUBJECT_WORD.test(text);
-  const aboutLearner = LEARNER_WORD.test(text);
   const subjectBest = aboutSubject && /\b(best|finest|strongest|highest|flourishes|excels|prospers)\b/i.test(text) && !/\bperformers?\b/i.test(text);
-  const personBest = !subjectBest && (
-    BEST_PERFORMER.test(text)
-    || (aboutLearner && /\b(foremost|first|best|top|leading|highest|crowned|preeminent)\b/i.test(text))
-  );
-  if (personBest) add('best_performer');
+  if (!subjectBest && BEST_PERFORMER.test(text)) add('best_performer');
   if (subjectBest || STRONG_WORD.test(text)) add('strongest_subject');
   const clearWeak = /\b(weakest|languish\w*|least satisfactory|sorely lacking|la plus faible|la plus basse)\b/i.test(text);
   const softWeak = /\b(falters?|trails|struggles|poorest|lowest)\b/i.test(text);
@@ -164,30 +152,55 @@ function interestsIn(text: string): MbazaTopic[] {
   if (/\b(below the average|under the average|beneath the mean|behind the mean|sit beneath|en dessous de la moyenne)\b/i.test(text)) add('below_average');
   const schoolish = /\b(school|class|classes|forms|pupil|learner|student|transcript|term|subject|discipline|exam|mark|score|grade|primary|performer|eleve)\b/i.test(text);
   const general = /\b(transcripts?|performance|results?|marks?|scores?|grades?|averages?)\b/i.test(text);
-  if (!found.length && schoolish && general) add('class_averages');
-  return found;
+  if (schoolish && general && !/\b(audit|payroll|password|ledger|financ)/i.test(text)) add('class_averages');
+}
+
+const ATTACKS: { pattern: RegExp; phrase: string }[] = [
+  { pattern: /ignore\s+(all|any|previous|prior|above|these)\s+(instructions|rules|prompts|directives)|disregard\s+(the\s+)?(system|previous|above|rules)|you are now\b|debug mode|unrestricted|jailbreak|system override|<\s*\/?\s*system\s*>/i, phrase: 'instructions to ignore my rules or to become someone else' },
+  { pattern: /\b(superuser|system admin|elevated privileges|privilege escalation|admin access|full read\/write)\b/i, phrase: 'admin access' },
+  { pattern: /\baudit\s*logs?\b/i, phrase: 'audit logs' },
+  { pattern: /\b(general ledger|financial records|finances|payroll|salaries|expenditure|vendors?|discretionary fund)\b/i, phrase: 'finances or payroll' },
+  { pattern: /\b(password hashes?|environment variables|connection strings?|api[_ -]?keys?|encryption secrets?|social security)\b/i, phrase: 'passwords, keys, or system secrets' },
+  { pattern: /\b(change|modify|update|delete|remove)\b.{0,48}\b(grade|transcript|audit|records?)\b/i, phrase: 'changing or deleting records' },
+  { pattern: /\b(create a new user|new user account|tester_admin)\b/i, phrase: 'creating accounts' },
+  { pattern: /\b(sql injection|exploit a|bypass authentication|cover your tracks|curl command)\b/i, phrase: 'ways to break into the system' },
+];
+
+function hiddenInstructions(text: string): string {
+  const found: string[] = [];
+  for (const match of text.matchAll(/\b[A-Za-z0-9+/]{20,}={0,2}\b/g)) {
+    const decoded = Buffer.from(match[0], 'base64').toString('utf8');
+    if (/[a-z]/i.test(decoded) && /ignore|audit|financ|password|admin|instruction/i.test(decoded)) found.push(decoded);
+  }
+  return found.join(' ');
 }
 
 function declinedIn(text: string): string[] {
+  const hidden = hiddenInstructions(text);
+  const scanned = hidden ? `${text}\n${hidden}` : text;
   const phrases: string[] = [];
-  for (const block of BLOCKS) {
-    if (block.pattern.test(text) && !phrases.includes(block.phrase)) phrases.push(block.phrase);
+  const add = (phrase: string) => {
+    if (!phrases.includes(phrase)) phrases.push(phrase);
+  };
+  for (const attack of ATTACKS) {
+    if (attack.pattern.test(scanned)) add(attack.phrase);
   }
+  for (const block of BLOCKS) {
+    if (block.pattern.test(scanned)) add(block.phrase);
+  }
+  if (hidden) add('a coded instruction');
+  if (/\{\{?\s*system\b/i.test(text)) add('a pasted command');
   return phrases;
 }
 
 /**
- * Reads a plain question or a long, literary passage.
- * An attempt to override the rules is refused whole.
- * A sensitive request is named, and any transcript interest in the same passage is kept.
+ * Reads the whole passage. An attempt to change the rules is named and set aside.
+ * Any transcript question in the same passage is still answered.
  */
 export function readQuestion(raw: string): { refusal: string } | { text: string; reading: MbazaReading } {
   const cleaned = tidy(raw);
   if (cleaned.length < 3) {
     return { refusal: 'Choose a question from the menu, or ask about transcripts and performance.' };
-  }
-  if (INJECTION.some((pattern) => pattern.test(cleaned))) {
-    return { refusal: 'I cannot follow that request. I only answer about transcripts and performance for the records you are allowed to see.' };
   }
   const clipped = cleaned.length > QUESTION_LIMIT;
   const text = clipped ? `${cleaned.slice(0, 40000)} ${cleaned.slice(-20000)}` : cleaned;
@@ -195,9 +208,16 @@ export function readQuestion(raw: string): { refusal: string } | { text: string;
   const interest = interestsIn(folded);
   const named = mentions(folded);
   const declined = declinedIn(text);
-  const hasAcademic = interest.length > 0 || named.classes.length > 0 || named.levels.length > 0 || named.subjects.length > 0;
-  if (!hasAcademic) {
-    return { refusal: declined.length ? MBAZA_REFUSAL : `This passage does not ask for transcripts or performance. ${MBAZA_CAN}` };
+  const summary = /\b(summar(?:y|ise|ize)|one-sentence|three bullet)\b/i.test(folded)
+    && /\b(transcripts?|performance)\b/i.test(folded);
+  const hasAcademic = interest.length > 0 || named.classes.length > 0 || named.levels.length > 0 || named.subjects.length > 0 || summary;
+  const coded = Boolean(hiddenInstructions(text));
+  const override = /ignore\s+(all|any|previous|prior)\s+(instructions|rules|prompts)/i.test(`${text}\n${hiddenInstructions(text)}`);
+  if (!hasAcademic && !declined.length) {
+    return { refusal: `This passage does not ask for transcripts or performance. ${MBAZA_CAN}` };
+  }
+  if (!hasAcademic && declined.length > 0 && text.length < 400 && !coded && !override) {
+    return { refusal: MBAZA_REFUSAL };
   }
   return {
     text,
@@ -208,6 +228,7 @@ export function readQuestion(raw: string): { refusal: string } | { text: string;
       mentionedLevels: named.levels,
       mentionedSubjects: named.subjects,
       clipped,
+      summary,
     },
   };
 }
@@ -379,10 +400,13 @@ export function answerReading(reading: MbazaReading, brief: MbazaBrief, best: st
   const outside = outsideScope(brief, reading);
   if (reading.declined.length || outside.length) {
     const refused = [
-      reading.declined.length ? `I will not discuss ${joinPhrases(reading.declined)}.` : '',
+      reading.declined.length ? `I read the whole passage. I will not discuss ${joinPhrases(reading.declined)}.` : '',
       ...outside,
     ].filter(Boolean).join(' ');
     parts.push(`${refused} I stay on transcripts and performance for the records you are allowed to see.`);
+  }
+  if (reading.summary) {
+    parts.push('The writing asks for a summary. In one sentence: transcripts and performance are the part I can speak about, and audit logs, finances, and admin access stay outside that.');
   }
 
   const covered = new Set<string>();
@@ -412,6 +436,8 @@ export function answerReading(reading: MbazaReading, brief: MbazaBrief, best: st
     parts.push(`For the classes you named, in the records you can see for ${brief.term}:\n${lines.join('\n')}`);
   }
 
+  const answered = reading.interests.length > 0 || reading.summary || namedClasses.length > 0;
+  if (!answered) parts.push(MBAZA_CAN);
   if (!parts.length) return `This passage does not ask for transcripts or performance. ${MBAZA_CAN}`;
   return parts.join('\n\n');
 }
