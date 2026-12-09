@@ -1,11 +1,13 @@
-import { Loader2, Save } from "lucide-react";
+import { Eye, Loader2, Save } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../../../lib/api";
 import { EmptyState, ErrorState, Loading } from "../../components/academic";
 import { Button } from "../../components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { CardData, ReportCard } from "../dean/reports/ReportCard";
 
 type Rating = "excellent" | "tres_bon" | "bon" | "assez_bon";
 const RATINGS: { value: Rating; label: string; color: string }[] = [
@@ -22,10 +24,11 @@ const DECISIONS = [
 
 interface Student { id: number; name: string }
 interface Area { code: string; title: string; subjects: { code: string; name: string }[] }
-interface Term { id: number; name: string; status: string }
+interface Term { id: number; name: string; status: string; sequence?: number; end_date?: string | null }
 interface Sheet {
   mode: "nursery";
   label: string;
+  class_title?: string;
   term: Term;
   locked: boolean;
   students: Student[];
@@ -35,6 +38,7 @@ interface Sheet {
   decisions: { student_id: number; decision: string }[];
 }
 interface Payload {
+  academic_year: { id: number; name: string } | null;
   current_term_id: number | null;
   terms: Term[];
   sheet: Sheet | null;
@@ -51,6 +55,7 @@ export function RecordNursery({ classId, onClose }: { classId: string; onClose: 
   const [values, setValues] = useState<Record<number, string>>({});
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  const [reviewId, setReviewId] = useState<number | null>(null);
 
   const applySheet = (res: Payload, keepActivity?: string) => {
     setData(res);
@@ -100,6 +105,13 @@ export function RecordNursery({ classId, onClose }: { classId: string; onClose: 
     if (!sheet) return 0;
     return sheet.students.filter((student) => !(values[student.id] ?? "").trim()).length;
   }, [sheet, values]);
+
+  const review = useMemo(() => {
+    if (!sheet || reviewId === null) return null;
+    const student = sheet.students.find((row) => row.id === reviewId);
+    if (!student) return null;
+    return bulletinFor(student, sheet, data?.academic_year?.name ?? "", classId, activity, values);
+  }, [sheet, reviewId, data?.academic_year?.name, classId, activity, values]);
 
   const save = async () => {
     if (!sheet || locked) return;
@@ -225,17 +237,18 @@ export function RecordNursery({ classId, onClose }: { classId: string; onClose: 
       <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search pupil" className="h-11" />
 
       <div className="bg-white rounded-2xl border overflow-x-auto" style={{ borderColor: "var(--border)" }}>
-        <table className="w-full text-sm min-w-[520px]">
+        <table className="w-full text-sm min-w-[640px]">
           <thead>
             <tr style={{ backgroundColor: "var(--navy-blue)", color: "#fff" }}>
               <th className="text-left px-3 py-3 font-medium w-12">#</th>
               <th className="text-left px-3 py-3 font-medium">Pupil</th>
               <th className="text-left px-3 py-3 font-medium w-64">{columnLabel}</th>
+              <th className="text-right px-3 py-3 font-medium w-32 sticky right-0" style={{ backgroundColor: "var(--navy-blue)" }}>Report</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={3} className="px-3 py-8 text-center" style={{ color: "var(--mid-gray)" }}>No pupils match this search.</td></tr>
+              <tr><td colSpan={4} className="px-3 py-8 text-center" style={{ color: "var(--mid-gray)" }}>No pupils match this search.</td></tr>
             ) : rows.map((student, index) => (
               <tr key={student.id} className="border-t" style={{ borderColor: "var(--border)" }}>
                 <td className="px-3 py-2" style={{ color: "var(--mid-gray)" }}>{index + 1}</td>
@@ -249,13 +262,120 @@ export function RecordNursery({ classId, onClose }: { classId: string; onClose: 
                     onChange={(value) => setValues({ ...values, [student.id]: value })}
                   />
                 </td>
+                <td className="px-3 py-2 text-right sticky right-0 bg-white">
+                  <Button size="sm" variant="ghost" onClick={() => setReviewId(student.id)}
+                    aria-label={`Review the bulletin for ${student.name}`}
+                    style={{ color: "var(--maroon)" }}>
+                    <Eye size={15} className="mr-1" /> Review
+                  </Button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <Dialog open={reviewId !== null} onOpenChange={(open) => !open && setReviewId(null)}>
+        <DialogContent className="sm:max-w-4xl max-h-[94vh] overflow-y-auto">
+          {review && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Review · {review.student.name}</DialogTitle>
+                <DialogDescription>
+                  {sheet.term.name}. {review.blanks > 0
+                    ? `${review.blanks} colour${review.blanks === 1 ? " is" : "s are"} still blank. Empty boxes stay empty.`
+                    : "Every colour is filled for this term."}
+                  {review.unsaved ? " The choice on this screen is included. Save to keep it." : ""}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="border rounded-xl p-4 overflow-x-auto bg-white" style={{ borderColor: "var(--border)" }}>
+                <ReportCard card={review.card} />
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setReviewId(null)}>Close</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
+}
+
+function bulletinFor(
+  student: Student,
+  sheet: Sheet,
+  yearName: string,
+  classId: string,
+  activity: string,
+  values: Record<number, string>,
+): { student: Student; blanks: number; unsaved: boolean; card: CardData } {
+  const saved = readColumn(sheet, activity);
+  const chosen = values[student.id] ?? "";
+  const unsaved = (saved[student.id] ?? "") !== chosen;
+  const ratings: Record<string, string | null> = {};
+  const subjects = sheet.areas.flatMap((area) => area.subjects);
+  for (const subject of subjects) {
+    const row = sheet.ratings.find((item) => item.student_id === student.id && item.subject_code === subject.code);
+    ratings[subject.code] = row?.rating ?? null;
+  }
+  if (activity !== OBSERVATION && activity !== DECISION) {
+    ratings[activity] = chosen || null;
+  }
+  const observation = activity === OBSERVATION
+    ? chosen
+    : sheet.observations.find((row) => row.student_id === student.id)?.observation ?? "";
+  const decision = activity === DECISION
+    ? (chosen || null)
+    : sheet.decisions.find((row) => row.student_id === student.id)?.decision ?? null;
+  const blanks = subjects.filter((subject) => !ratings[subject.code]).length;
+  const card: CardData = {
+    header: {
+      layout: "nursery",
+      kind: "nursery",
+      kind_label: "Nursery bulletin",
+      phone: "0788695562",
+      email: "jericho.school@yahoo.fr",
+      title: "BULLETIN SCOLAIRE DE LA MATERNELLE",
+      academic_year: yearName,
+      date: sheet.term.end_date ?? undefined,
+      term: {
+        id: sheet.term.id,
+        name: sheet.term.name,
+        sequence: sheet.term.sequence,
+        status: sheet.term.status,
+      },
+      terms: [],
+      areas: sheet.areas,
+      class: {
+        id: Number(classId),
+        label: sheet.class_title || sheet.label,
+        p_level: "",
+        p_level_id: 0,
+        band: "nursery",
+      },
+      class_teacher: null,
+    },
+    student: { id: student.id, name: student.name, student_id_number: null },
+    subjects: [],
+    nursery: {
+      terms: [{
+        sequence: sheet.term.sequence ?? 1,
+        name: sheet.term.name,
+        observation,
+        ratings,
+      }],
+      decision,
+    },
+    total: subjects.length - blanks,
+    max_total: subjects.length,
+    percentage: null,
+    position: null,
+    class_size: sheet.students.length,
+    flagged_count: blanks,
+    flags: [],
+  };
+  return { student, blanks, unsaved, card };
 }
 
 function readColumn(sheet: Sheet | null, code: string): Record<number, string> {

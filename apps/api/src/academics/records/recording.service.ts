@@ -5,7 +5,7 @@ import { User } from '../../entities/user.entity';
 import { NotificationsService } from '../../notifications/notifications.service';
 import {
   BULLETIN_ORDER, BulletinCode, canonicalSubject, isLanguageSubject, LANGUAGE_ORAL_MAX, LANGUAGE_WRITTEN_MAX,
-  midtermCopy, NURSERY_AREAS, NURSERY_CODES,
+  midtermCopy, nurseryClassTitle, NURSERY_AREAS, NURSERY_CODES,
   NURSERY_DECISIONS, NURSERY_RATINGS, NurseryDecision, NurseryRating, primaryYear,
 } from './bulletin';
 import { ensureBulletinSubjects, ensureOralScoreColumn } from './bulletin-setup';
@@ -892,6 +892,7 @@ export class RecordingService {
       mode: 'nursery' as const,
       class_id: cls.id,
       label: cls.label,
+      class_title: nurseryClassTitle(cls.p_level_name, cls.class_name),
       term,
       locked: term.status !== 'active',
       students,
