@@ -6,7 +6,7 @@ export default function App() {
   return (
     <>
       <RouterProvider router={router} />
-      <Toaster position="top-right" duration={4000} />
+      <Toaster position="top-right" duration={4000} expand={false} />
     </>
   );
 }

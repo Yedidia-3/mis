@@ -408,6 +408,20 @@ h3 { letter-spacing: var(--tracking-heading); line-height: var(--leading-heading
   }
 }
 
+/* Toasts stay piled. Hover must not open them into a vertical list. */
+[data-sonner-toaster] [data-sonner-toast][data-mounted="true"][data-expanded="true"]:not([data-removed="true"]) {
+  --scale: var(--toasts-before) * 0.05 + 1;
+  --y: translateY(calc(var(--lift-amount) * var(--toasts-before))) scale(calc(-1 * var(--scale))) !important;
+  height: var(--front-toast-height) !important;
+}
+[data-sonner-toaster] [data-sonner-toast][data-mounted="true"][data-expanded="true"][data-front="true"]:not([data-removed="true"]) {
+  --y: translateY(0) !important;
+  height: var(--initial-height) !important;
+}
+[data-sonner-toaster] [data-sonner-toast][data-expanded="true"][data-front="false"][data-styled="true"] > * {
+  opacity: 0 !important;
+}
+
 @media (prefers-contrast: more) {
   :root {
     --border: #6b6b6b;
