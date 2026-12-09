@@ -1,5 +1,5 @@
 import {
-  canonicalSubject, kigaliToday, midtermCopy, midtermLines, nurseryClassTitle, primaryYear, rankTotals, sumLines,
+  canonicalSubject, kigaliToday, languageParts, midtermCopy, midtermLines, nurseryClassTitle, primaryYear, rankTotals, sumLines,
 } from './bulletin';
 
 describe('mid-term bulletin', () => {
@@ -23,6 +23,11 @@ describe('mid-term bulletin', () => {
       ['FRANÇAIS', 100],
     ]);
     expect(midtermCopy(2).subjects.find((s) => s.code === 'SRS')?.max).toBe(50);
+    expect(languageParts(2, 'ENGLISH')).toEqual({ written: 70, oral: 30 });
+    expect(languageParts(3, 'ENGLISH')).toEqual({ written: 70, oral: 30 });
+    expect(languageParts(1, 'ENGLISH')).toEqual({ written: 80, oral: 20 });
+    expect(languageParts(6, 'ENGLISH')).toEqual({ written: 80, oral: 20 });
+    expect(languageParts(2, 'FRANCAIS')).toEqual({ written: 80, oral: 20 });
     expect(midtermCopy(3).layout).toBe('english');
     expect(midtermCopy(3).subjects.find((s) => s.code === 'FRANCAIS')?.max).toBe(100);
     expect(midtermCopy(3).level_value).toBe('LOWER');

@@ -7,6 +7,11 @@ describe('end-of-term sheet', () => {
     expect(sheetMax(termReport(5).subjects)).toBe(1220);
     expect(termReport(5).subjects.find((s) => s.code === 'ENG_GRAM')?.test).toBe(80);
     expect(termReport(5).subjects.find((s) => s.code === 'ENG_ORAL')?.exam).toBe(20);
+    expect(termReport(2).subjects.find((s) => s.code === 'ENG_GRAM')?.test).toBe(70);
+    expect(termReport(2).subjects.find((s) => s.code === 'ENG_ORAL')?.exam).toBe(30);
+    expect(termReport(3).subjects.find((s) => s.code === 'ENG_GRAM')?.exam).toBe(70);
+    expect(termReport(3).subjects.find((s) => s.code === 'ENG_ORAL')?.test).toBe(30);
+    expect(termReport(2).subjects.find((s) => s.code === 'FR_GRAM')?.test).toBe(80);
     expect(termReport(1).subjects.find((s) => s.code === 'FR_GRAM')?.test).toBe(80);
     expect(termReport(4).subjects.map((s) => s.name)).toEqual(termReport(6).subjects.map((s) => s.name));
     expect(termReport(1).option).toBe('LOWER LEVEL');

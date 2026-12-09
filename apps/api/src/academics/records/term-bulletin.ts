@@ -3,7 +3,8 @@
  *
  * The rows and the maxima follow the school's printed sheets.
  * English and French are the exception the teachers record: a written
- * paper out of 80 and an oral out of 20, on the test and on the exam.
+ * paper and an oral, on the test and on the exam. The usual split is 80
+ * and 20. P2 and P3 English are 70 written and 30 oral.
  * P3 uses the upper-school names, and French stays a core subject there.
  *
  * Test and exam are each out of the same maximum. The subject total is
@@ -54,8 +55,8 @@ const P1: TermSubjectDef[] = [
 const P2: TermSubjectDef[] = [
   row('MATH', 'Mathematics', 60, true, 'MATH'),
   row('KINY', 'KINYARWANDA', 60, true, 'KINY'),
-  row('ENG_ORAL', 'ENGLISH/ORAL', 20, true, 'ENGLISH'),
-  row('ENG_GRAM', 'ENGLISH/GRAMMAR', 80, true, 'ENGLISH'),
+  row('ENG_ORAL', 'ENGLISH/ORAL', 30, true, 'ENGLISH'),
+  row('ENG_GRAM', 'ENGLISH/GRAMMAR', 70, true, 'ENGLISH'),
   row('FR_ORAL', 'FRANCAIS/ORAL', 20, true, 'FRANCAIS'),
   row('FR_GRAM', 'FRANCAIS/GRAMMAR', 80, true, 'FRANCAIS'),
   row('SOCIAL', 'ETUDES SOCIALES', 50, true, 'SRS'),
@@ -66,8 +67,8 @@ const P2: TermSubjectDef[] = [
 
 const P3: TermSubjectDef[] = [
   row('MATH', 'MATHEMATICS', 100, true, 'MATH'),
-  row('ENG_ORAL', 'ENGLISH/ORAL', 20, true, 'ENGLISH'),
-  row('ENG_GRAM', 'ENGLISH/GRAMMAR', 80, true, 'ENGLISH'),
+  row('ENG_ORAL', 'ENGLISH/ORAL', 30, true, 'ENGLISH'),
+  row('ENG_GRAM', 'ENGLISH/GRAMMAR', 70, true, 'ENGLISH'),
   row('SOCIAL', 'SRS', 100, true, 'SRS'),
   row('STE', 'SET', 100, true, 'SET'),
   row('KINY', 'KINYARWANDA', 100, true, 'KINY'),

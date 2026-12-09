@@ -50,6 +50,15 @@ interface Payload {
   sheet: Sheet | null;
 }
 
+function pointsHint(subjects: Subject[] | undefined): string {
+  const languages = (subjects ?? []).filter((subject) => subject.oral_max);
+  if (!languages.length) return "Enter each pupil's points. The maximum is already on the sheet.";
+  const detail = languages
+    .map((subject) => `${subject.name} is written /${subject.written_max} and oral /${subject.oral_max}`)
+    .join(". ");
+  return `Enter each pupil's points. ${detail}. The maximum is already on the sheet.`;
+}
+
 export function MarksList() {
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -171,7 +180,7 @@ export function MarksList() {
         title="Marks"
         subtitle={sheet?.mode === "nursery"
           ? "Choose a colour from the list for each activity. The bulletin prints that colour for the term you selected."
-          : "Enter each pupil's points. English and French are written /80 and oral /20. The maximum is already on the sheet."}
+          : pointsHint(sheet?.subjects)}
         actions={
           <Button onClick={save} disabled={!sheet || locked || saving || !!markError}
             style={{ backgroundColor: "var(--maroon)", color: "#fff" }}>

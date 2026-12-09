@@ -16,14 +16,28 @@ export const BULLETIN_ORDER: BulletinCode[] = ['MATH', 'SRS', 'KINY', 'ENGLISH',
 
 /** Points each subject is out of, taken from the mid-term workbooks. P6 uses the P4–P5 sheet. */
 /**
- * English and French are one mid-term out of 100: a written paper out of 80
- * and an oral out of 20. The end-of-term exam uses the same two columns.
+ * English and French are one mid-term out of 100. The usual split is a
+ * written paper out of 80 and an oral out of 20. P2 and P3 English are the
+ * exception: 70 written and 30 oral. The end-of-term exam uses the same split.
  */
 export const LANGUAGE_WRITTEN_MAX = 80;
 export const LANGUAGE_ORAL_MAX = 20;
 
 export function isLanguageSubject(code: string | null | undefined): boolean {
   return code === 'ENGLISH' || code === 'FRANCAIS';
+}
+
+/** Written and oral maxima for one language on one primary year. */
+export function languageParts(
+  year: number,
+  code: string | null | undefined,
+): { written: number; oral: number } | null {
+  if (code === 'ENGLISH') {
+    if (year === 2 || year === 3) return { written: 70, oral: 30 };
+    return { written: LANGUAGE_WRITTEN_MAX, oral: LANGUAGE_ORAL_MAX };
+  }
+  if (code === 'FRANCAIS') return { written: LANGUAGE_WRITTEN_MAX, oral: LANGUAGE_ORAL_MAX };
+  return null;
 }
 
 export const MIDTERM_MAXIMA: Record<number, Record<BulletinCode, number>> = {

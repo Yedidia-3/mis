@@ -294,7 +294,7 @@ export function RecordMidterm({ classId, onClose }: { classId: string; onClose: 
           {submitted
             ? `${subject?.name} is with the dean. Reopen only to correct a mark.`
             : blankCount > 0
-              ? `${subject?.oral_max ? "English and French are out of 100: written /80 and oral /20. " : ""}Save as you go. ${blankCount} pupil${blankCount === 1 ? "" : "s"} still need ${subject?.oral_max ? "a written mark and an oral" : "a mark"} before Submit to dean.`
+              ? `${subject?.oral_max ? `${subject.name} is out of ${subject.max}: written /${subject.written_max} and oral /${subject.oral_max}. ` : ""}Save as you go. ${blankCount} pupil${blankCount === 1 ? "" : "s"} still need ${subject?.oral_max ? "a written mark and an oral" : "a mark"} before Submit to dean.`
               : `Every pupil has a mark for ${subject?.name}. Submit to dean when you are ready.`}
         </div>
         <div className="flex flex-wrap gap-2">

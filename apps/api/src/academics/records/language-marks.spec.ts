@@ -9,6 +9,12 @@ describe('language marks', () => {
     expect(splitLanguageMark(95, null)).toEqual({ written: 80, oral: 15 });
   });
 
+  it('splits a P2 or P3 English mark at 70 written', () => {
+    expect(splitLanguageMark(95, null, 70, 30)).toEqual({ written: 70, oral: 25 });
+    expect(suggestedTermTest('ENG_GRAM', 70, { score: 95, oral: null }, { written: 70, oral: 30 })).toBe(70);
+    expect(suggestedTermTest('ENG_ORAL', 30, { score: 95, oral: null }, { written: 70, oral: 30 })).toBe(25);
+  });
+
   it('keeps an oral the teacher already entered', () => {
     expect(splitLanguageMark(70, 18)).toEqual({ written: 70, oral: 18 });
   });

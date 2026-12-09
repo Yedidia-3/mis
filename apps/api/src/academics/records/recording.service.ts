@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { User } from '../../entities/user.entity';
 import { NotificationsService } from '../../notifications/notifications.service';
 import {
-  BULLETIN_ORDER, BulletinCode, canonicalSubject, isLanguageSubject, LANGUAGE_ORAL_MAX, LANGUAGE_WRITTEN_MAX,
+  BULLETIN_ORDER, BulletinCode, canonicalSubject, languageParts,
   midtermCopy, nurseryClassTitle, NURSERY_AREAS, NURSERY_CODES,
   NURSERY_DECISIONS, NURSERY_RATINGS, NurseryDecision, NurseryRating, primaryYear,
 } from './bulletin';
@@ -624,7 +624,12 @@ export class RecordingService {
         let test = found?.test ?? null;
         let fromMidterm = false;
         if (test === null && open) {
-          const suggestion = suggestedTermTest(subject.code, subject.test, midterm.get(`${student.id}:${subject.owner}`));
+          const suggestion = suggestedTermTest(
+          subject.code,
+          subject.test,
+          midterm.get(`${student.id}:${subject.owner}`),
+          languageParts(year, subject.owner),
+        );
           if (suggestion !== null) {
             test = suggestion;
             fromMidterm = true;
@@ -831,22 +836,27 @@ export class RecordingService {
       locked: term.status !== 'active',
       students,
       subjects: mine.map((s) => {
-        const language = isLanguageSubject(s.canon);
+        const parts = languageParts(year, s.canon);
         return {
           id: s.id,
           code: s.canon,
           name: copy.subjects.find((x) => x.code === s.canon)?.name ?? s.canon,
           max: Number(copy.subjects.find((x) => x.code === s.canon)?.max ?? s.max),
-          written_max: language ? LANGUAGE_WRITTEN_MAX : null,
-          oral_max: language ? LANGUAGE_ORAL_MAX : null,
+          written_max: parts?.written ?? null,
+          oral_max: parts?.oral ?? null,
           submitted: submittedIds.has(s.id),
         };
       }),
       scores: scores.map((r) => {
         const subject = mine.find((s) => s.id === r.subject_id);
-        const language = isLanguageSubject(subject?.canon);
-        const split = language
-          ? splitLanguageMark(r.score === null || r.score === undefined ? null : Number(r.score), r.oral_score === null || r.oral_score === undefined ? null : Number(r.oral_score))
+        const parts = languageParts(year, subject?.canon);
+        const split = parts
+          ? splitLanguageMark(
+            r.score === null || r.score === undefined ? null : Number(r.score),
+            r.oral_score === null || r.oral_score === undefined ? null : Number(r.oral_score),
+            parts.written,
+            parts.oral,
+          )
           : { written: Number(r.score), oral: null as number | null };
         return {
           student_id: r.student_id,

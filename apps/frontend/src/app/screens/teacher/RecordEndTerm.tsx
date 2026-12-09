@@ -321,7 +321,7 @@ export function RecordEndTerm({ classId, onClose }: { classId: string; onClose: 
             ? `${subject?.role === "written" ? languageName(subject.code) : subject?.name} is with the dean. Reopen only to correct a mark.`
             : blankCount > 0
               ? `${partner
-                ? "Written is /80 and oral is /20, on the test and on the exam. The two test columns start from the mid-term and stay editable."
+                ? `Written is /${subject?.test_max} and oral is /${partner?.test_max}, on the test and on the exam. The two test columns start from the mid-term and stay editable.`
                 : "The test starts from the mid-term mark and stays editable."} Save as you go. ${blankCount} pupil${blankCount === 1 ? "" : "s"} still need every column filled before Submit to dean.`
               : `Every column is filled for ${subject?.role === "written" ? languageName(subject.code) : subject?.name}. Submit to dean when you are ready.`}
         </div>
