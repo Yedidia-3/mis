@@ -234,6 +234,10 @@ export const router = createBrowserRouter([
         Component: ClassReports,
       },
       {
+        path: "dean/reports/promotions/:levelId",
+        Component: ClassReports,
+      },
+      {
         path: "dean/analytics",
         Component: ReportSummaries,
       },

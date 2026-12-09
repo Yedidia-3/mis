@@ -5,7 +5,7 @@ import { RolesGuard } from '../../auth/guards/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { User } from '../../entities/user.entity';
 import {
-  BandQueryDto, GenerateReportsDto, ReportListQueryDto, ReportQueryDto, SaveSubjectReportSettingsDto,
+  BandQueryDto, GeneratePromotionDto, GenerateReportsDto, ReportListQueryDto, ReportQueryDto, SaveSubjectReportSettingsDto,
 } from './dto/records.dto';
 import { RecordsService } from './records.service';
 import { ReportsService } from './reports.service';
@@ -42,6 +42,26 @@ export class ReportsController {
   @Get('classes')
   classes(@Query() query: ReportListQueryDto) {
     return this.reports.listClasses(query.kind, query.term_id);
+  }
+
+  @Get('promotions')
+  promotions(@Query() query: ReportListQueryDto) {
+    return this.reports.listPromotions(query.kind, query.term_id);
+  }
+
+  @Get('promotions/:pLevelId/preview')
+  promotionPreview(@Param('pLevelId', ParseIntPipe) pLevelId: number, @Query() query: ReportQueryDto) {
+    return this.reports.previewPromotion(pLevelId, query.kind, query.term_id);
+  }
+
+  @Get('promotions/:pLevelId/cards')
+  promotionCards(@Param('pLevelId', ParseIntPipe) pLevelId: number, @Query() query: ReportQueryDto) {
+    return this.reports.cardsPromotion(pLevelId, query.kind, query.term_id);
+  }
+
+  @Post('promotions/generate')
+  generatePromotion(@Body() dto: GeneratePromotionDto, @CurrentUser() user: User) {
+    return this.reports.generatePromotion(dto, user);
   }
 
   @Get('classes/:classId/preview')

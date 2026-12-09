@@ -14,7 +14,7 @@ import { PrintCards } from "./PrintCards";
 import { CardData, fmt, ReportCard, ReportHeader, SubjectLine } from "./ReportCard";
 
 interface PreviewStudent {
-  student_id: number; name: string; student_id_number: string | null; subjects: SubjectLine[];
+  student_id: number; name: string; student_id_number: string | null; home_class?: string; subjects: SubjectLine[];
   nursery?: CardData["nursery"];
   conduct?: number | null; observation?: string | null; verdict?: string | null;
   term_positions?: (number | null)[] | null; term_percentages?: (number | null)[] | null;
@@ -41,14 +41,16 @@ const asCard = (p: Preview, s: PreviewStudent): CardData => ({
 });
 
 export function ClassReports() {
-  const { classId = "" } = useParams();
+  const { classId = "", levelId = "" } = useParams();
+  const promotion = !!levelId;
+  const targetId = promotion ? levelId : classId;
   const [params, setParams] = useSearchParams();
   const kindParam = params.get("kind");
   const kind = kindParam === "nursery" || kindParam === "mid_term" || kindParam === "end_of_term" || kindParam === "end_of_year" ? kindParam : null;
   const term = params.get("term");
   const nursery = kind === "nursery";
   const needsTerm = kind === "mid_term" || kind === "end_of_term" || kind === "nursery";
-  const validLink = /^\d{1,10}$/.test(classId) && !!kind && (!needsTerm || (!!term && /^\d{1,10}$/.test(term)));
+  const validLink = /^\d{1,10}$/.test(targetId) && !!kind && (!promotion || kind !== "nursery") && (!needsTerm || (!!term && /^\d{1,10}$/.test(term)));
 
   const [data, setData] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,9 +63,15 @@ export function ClassReports() {
   const [loadingPrint, setLoadingPrint] = useState(false);
 
   const query = needsTerm ? `kind=${kind}&term_id=${term}` : `kind=${kind}`;
-  const back = needsTerm
-    ? `/dean/reports?${new URLSearchParams({ ...(term ? { term } : {}), ...(kind === "end_of_term" ? { paper: "end_of_term" } : {}) }).toString()}`
-    : "/dean/reports";
+  const reportBase = promotion
+    ? `/api/v1/academics/reports/promotions/${targetId}`
+    : `/api/v1/academics/reports/classes/${targetId}`;
+  const backParams = new URLSearchParams({
+    ...(term && needsTerm ? { term } : {}),
+    ...(kind === "end_of_term" ? { paper: "end_of_term" } : {}),
+    ...(promotion ? { grouping: "promotion" } : {}),
+  });
+  const back = backParams.toString() ? `/dean/reports?${backParams.toString()}` : "/dean/reports";
 
   const switchPaper = (next: "mid_term" | "end_of_term") => {
     if (next === kind) return;
@@ -81,13 +89,13 @@ export function ClassReports() {
     setError(null);
     if (!validLink) { setError("This link is missing the report kind or term"); return; }
     try {
-      const res = await api.get<Preview>(`/api/v1/academics/reports/classes/${classId}/preview?${query}`);
+      const res = await api.get<Preview>(`${reportBase}/preview?${query}`);
       setData(res);
       setSelected((prev) => new Set([...prev].filter((id) => res.students.some((s) => s.student_id === id))));
     } catch (e: any) {
       setError(e?.message ?? "Could not build the reports");
     }
-  }, [classId, query, validLink]);
+  }, [reportBase, query, validLink]);
   useEffect(() => { load(); }, [load]);
 
   const blocking = data?.issues.filter((i) => i.level === "blocking") ?? [];
@@ -122,13 +130,16 @@ export function ClassReports() {
     setGenerating(true);
     try {
       const whole = confirmFor.length === data.students.length;
-      const res = await api.post<{ message: string }>("/api/v1/academics/reports/generate", {
-        class_id: Number(classId),
+      const body = {
         kind,
         ...(needsTerm ? { term_id: Number(term) } : {}),
         ...(whole ? {} : { student_ids: confirmFor }),
         confirm_incomplete: needsAck && acknowledged,
-      });
+      };
+      const res = await api.post<{ message: string }>(
+        promotion ? "/api/v1/academics/reports/promotions/generate" : "/api/v1/academics/reports/generate",
+        promotion ? { ...body, p_level_id: Number(targetId) } : { ...body, class_id: Number(targetId) },
+      );
       toast.success(res.message);
       setConfirmFor(null);
       setReview(null);
@@ -143,7 +154,7 @@ export function ClassReports() {
   const printClass = async () => {
     setLoadingPrint(true);
     try {
-      const res = await api.get<{ cards: CardData[] }>(`/api/v1/academics/reports/classes/${classId}/cards?${query}`);
+      const res = await api.get<{ cards: CardData[] }>(`${reportBase}/cards?${query}`);
       if (!res.cards.length) { toast.warning("No reports have been generated for this class yet"); return; }
       if (data && res.cards.length < data.students.length) {
         toast.info(`Printing ${res.cards.length} of ${data.students.length} pupils; the rest have not been generated.`);
@@ -163,18 +174,21 @@ export function ClassReports() {
 
   const h = data.header;
   const kindLabel = kind === "nursery" ? "Nursery bulletin" : kind === "end_of_term" ? "End of term" : kind === "end_of_year" ? "Annual report" : "Mid-term";
+  const streams = h.streams?.length ? h.streams.join(", ") : "";
   const percentDigits = kind === "end_of_term" || kind === "end_of_year" ? 1 : 2;
 
   return (
     <div className="space-y-6">
       <PageHeader back={back}
-        title={`${h.class.label} · ${kindLabel}`}
-        subtitle={`${h.term ? `${h.term.name} · ` : ""}${h.academic_year} · ${data.students.length} pupils · class teacher ${h.class_teacher ?? "not set"}`}
+        title={promotion ? `${h.class.label} promotion · ${kindLabel}` : `${h.class.label} · ${kindLabel}`}
+        subtitle={promotion
+          ? `${h.term ? `${h.term.name} · ` : ""}${h.academic_year} · ${data.students.length} pupils${streams ? ` · streams ${streams}` : ""}. Place is in the whole promotion.`
+          : `${h.term ? `${h.term.name} · ` : ""}${h.academic_year} · ${data.students.length} pupils · class teacher ${h.class_teacher ?? "not set"}`}
         actions={
           <>
             <Button variant="outline" onClick={printClass} disabled={loadingPrint || generatedCount === 0}>
               {loadingPrint ? <Loader2 size={16} className="mr-1.5 animate-spin" /> : <Printer size={16} className="mr-1.5" />}
-              Print class ({generatedCount})
+              {promotion ? `Print promotion (${generatedCount})` : `Print class (${generatedCount})`}
             </Button>
           </>
         }
@@ -241,6 +255,7 @@ export function ClassReports() {
               <tr className="text-left" style={{ backgroundColor: "var(--light-gray)", color: "var(--mid-gray)" }}>
                 <th className="px-3 py-3 w-10" />
                 <th className="px-3 py-3 font-medium">Pupil</th>
+                {promotion && <th className="px-3 py-3 font-medium">Class</th>}
                 <th className="px-3 py-3 font-medium text-right">{nursery ? "Recorded" : "Total"}</th>
                 {!nursery && <th className="px-3 py-3 font-medium text-right">%</th>}
                 {!nursery && <th className="px-3 py-3 font-medium text-right hidden sm:table-cell">Place</th>}
@@ -259,6 +274,7 @@ export function ClassReports() {
                     <div className="font-medium" style={{ color: "var(--dark-gray)" }}>{s.name}</div>
                     {s.student_id_number && <div className="text-xs" style={{ color: "var(--mid-gray)" }}>{s.student_id_number}</div>}
                   </td>
+                  {promotion && <td className="px-3 py-2.5" style={{ color: "var(--dark-gray)" }}>{s.home_class ?? ""}</td>}
                   <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: "var(--dark-gray)" }}>{fmt(s.total)}<span style={{ color: "var(--mid-gray)" }}>/{fmt(s.max_total)}</span></td>
                   {!nursery && <td className="px-3 py-2.5 text-right tabular-nums" style={{ color: "var(--dark-gray)" }}>{s.percentage === null ? "—" : `${s.percentage.toFixed(percentDigits)}%`}</td>}
                   {!nursery && <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell" style={{ color: "var(--dark-gray)" }}>{s.position ?? "—"}</td>}
@@ -330,7 +346,9 @@ export function ClassReports() {
           <DialogHeader>
             <DialogTitle>Generate {pending.list.length} report{pending.list.length === 1 ? "" : "s"}?</DialogTitle>
             <DialogDescription>
-              {kindLabel} for {h.class.label}{h.term ? `, ${h.term.name}` : ""}. Reports already generated for these pupils are replaced.
+              {promotion
+                ? `Unified ${kindLabel.toLowerCase()} for the ${h.class.label} promotion${h.term ? `, ${h.term.name}` : ""}. Class A, B and C reports stay as they are.`
+                : `${kindLabel} for ${h.class.label}${h.term ? `, ${h.term.name}` : ""}. Reports already generated for these pupils are replaced.`}
             </DialogDescription>
           </DialogHeader>
           {needsAck ? (

@@ -28,6 +28,10 @@ export class ReportCard {
   @Column({ type: 'enum', enum: REPORT_KINDS, enumName: 'report_cards_kind_enum' })
   kind: ReportKind;
 
+  /** class: one stream, such as P5A. promotion: the whole P5 or P6 year group. */
+  @Column({ type: 'text', default: 'class' })
+  scope: 'class' | 'promotion';
+
   @Column({ type: 'jsonb' })
   payload: any;
 

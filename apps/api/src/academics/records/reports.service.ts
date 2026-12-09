@@ -14,6 +14,9 @@ import {
   CONDUCT_MAX, percent1, sheetMax, TERM_SCHOOL, termLine, termReport, termTitle, VERDICTS,
 } from './term-bulletin';
 import { ensureTermReportTables } from './term-tables';
+import {
+  applyPromotionRanks, isPromotionLevel, mergePromotionIssues, promotionLabel, sortByPlace,
+} from './promotion';
 
 export const KIND_LABELS: Record<string, string> = {
   mid_term: 'Mid-term',
@@ -38,7 +41,34 @@ interface TermRow {
 
 @Injectable()
 export class ReportsService {
+  private scopeReady: Promise<void> | null = null;
+
   constructor(@InjectDataSource() private db: DataSource) {}
+
+  /** Ordinary class cards and promotion cards share the table and stay distinct. */
+  private ensureReportScope(): Promise<void> {
+    if (!this.scopeReady) {
+      this.scopeReady = this.installReportScope().catch((error) => {
+        this.scopeReady = null;
+        throw error;
+      });
+    }
+    return this.scopeReady;
+  }
+
+  private async installReportScope() {
+    await this.db.query(`ALTER TABLE report_cards ADD COLUMN IF NOT EXISTS scope text NOT NULL DEFAULT 'class'`);
+    await this.db.query(`ALTER TABLE report_cards DROP CONSTRAINT IF EXISTS chk_report_cards_scope`);
+    await this.db.query(`
+      ALTER TABLE report_cards ADD CONSTRAINT chk_report_cards_scope
+      CHECK (scope IN ('class', 'promotion'))
+    `);
+    await this.db.query(`DROP INDEX IF EXISTS uq_report_cards_student_kind_period`);
+    await this.db.query(`
+      CREATE UNIQUE INDEX uq_report_cards_student_kind_period
+      ON report_cards (student_id, kind, academic_year_id, COALESCE(term_id, 0), scope)
+    `);
+  }
 
   private async activeYear(): Promise<{ id: number; name: string } | null> {
     const rows = await this.db.query(
@@ -614,6 +644,7 @@ export class ReportsService {
   }
 
   async listClasses(kind: ReportKind, termId?: number) {
+    await this.ensureReportScope();
     const printed = this.assertKind(kind);
     const year = await this.activeYear();
     if (!year) return { academic_year: null, terms: [], sections: [] };
@@ -636,7 +667,7 @@ export class ReportsService {
                  WHERE st.current_class_id = c.id AND st.status::text <> 'transferred') AS student_count,
               (SELECT COUNT(*)::int FROM report_cards rc
                  JOIN students st ON st.id = rc.student_id
-                 WHERE rc.class_id = c.id AND rc.kind = $2 AND rc.academic_year_id = $1
+                 WHERE rc.class_id = c.id AND rc.kind = $2 AND rc.scope = 'class' AND rc.academic_year_id = $1
                    AND rc.term_id IS NOT DISTINCT FROM $3::int
                    AND st.current_class_id = c.id AND st.status::text <> 'transferred') AS generated_count
        FROM classes c
@@ -662,11 +693,12 @@ export class ReportsService {
   }
 
   async preview(classId: number, kind: ReportKind, termId?: number) {
+    await this.ensureReportScope();
     const printed = this.assertKind(kind);
     const built = await this.buildClass(classId, printed, termId);
     const stored: any[] = await this.db.query(
       `SELECT student_id, generated_at FROM report_cards
-       WHERE class_id = $1 AND kind = $2 AND term_id IS NOT DISTINCT FROM $3::int`,
+       WHERE class_id = $1 AND kind = $2 AND scope = 'class' AND term_id IS NOT DISTINCT FROM $3::int`,
       [classId, printed, this.yearScoped(printed) ? null : termId ?? null],
     );
     const generatedAt = new Map(stored.map((r) => [r.student_id, r.generated_at]));
@@ -680,6 +712,7 @@ export class ReportsService {
     dto: { class_id: number; kind: ReportKind; term_id?: number; student_ids?: number[]; confirm_incomplete: boolean },
     user: User,
   ) {
+    await this.ensureReportScope();
     const printed = this.assertKind(dto.kind);
     if (printed === 'nursery') await this.allowNurseryTermCards();
     const termId = this.yearScoped(printed) ? undefined : dto.term_id;
@@ -742,17 +775,17 @@ export class ReportsService {
         };
         await manager.query(
           `INSERT INTO report_cards
-             (student_id, class_id, academic_year_id, term_id, kind, payload, flagged_count,
+             (student_id, class_id, academic_year_id, term_id, kind, scope, payload, flagged_count,
               total, max_total, percentage, position, class_size, generated_by, generated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
-           ON CONFLICT (student_id, kind, academic_year_id, COALESCE(term_id, 0))
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
+           ON CONFLICT (student_id, kind, academic_year_id, COALESCE(term_id, 0), scope)
            DO UPDATE SET class_id = EXCLUDED.class_id, payload = EXCLUDED.payload,
              flagged_count = EXCLUDED.flagged_count, total = EXCLUDED.total,
              max_total = EXCLUDED.max_total, percentage = EXCLUDED.percentage,
              position = EXCLUDED.position, class_size = EXCLUDED.class_size,
              generated_by = EXCLUDED.generated_by, generated_at = now()`,
           [
-            s.student_id, dto.class_id, yearId, termId ?? null, printed, JSON.stringify(payload),
+            s.student_id, dto.class_id, yearId, termId ?? null, printed, 'class', JSON.stringify(payload),
             s.flagged_count, s.total, s.max_total, s.percentage, s.position, s.class_size, user.id,
           ],
         );
@@ -767,13 +800,14 @@ export class ReportsService {
   }
 
   async cards(classId: number, kind: ReportKind, termId?: number) {
+    await this.ensureReportScope();
     const printed = this.assertKind(kind);
     const cls = await this.loadClass(classId);
     const rows: any[] = await this.db.query(
       `SELECT rc.id, rc.student_id, rc.payload, rc.generated_at
        FROM report_cards rc
        JOIN students st ON st.id = rc.student_id
-       WHERE rc.class_id = $1 AND rc.kind = $2 AND rc.term_id IS NOT DISTINCT FROM $3::int
+       WHERE rc.class_id = $1 AND rc.kind = $2 AND rc.scope = 'class' AND rc.term_id IS NOT DISTINCT FROM $3::int
          AND st.current_class_id = $1 AND st.status::text <> 'transferred'
        ORDER BY st.name ASC`,
       [classId, printed, this.yearScoped(printed) ? null : termId ?? null],
@@ -782,6 +816,250 @@ export class ReportsService {
       class: { id: cls.id, label: cls.label },
       kind: printed,
       cards: rows.map((r) => ({ ...r.payload, id: r.id, generated_at: r.generated_at })),
+    };
+  }
+
+  async listPromotions(kind: ReportKind, termId?: number) {
+    await this.ensureReportScope();
+    const printed = this.assertKind(kind);
+    if (printed === 'nursery') return { promotions: [] };
+    const year = await this.activeYear();
+    if (!year) return { promotions: [] };
+    const terms = await this.db.query(
+      `SELECT id FROM terms WHERE academic_year_id = $1`,
+      [year.id],
+    );
+    const needsTerm = printed === 'mid_term' || printed === 'end_of_term';
+    if (needsTerm && !termId) return { promotions: [] };
+    if (needsTerm && termId && !terms.some((t: any) => t.id === termId)) {
+      throw new BadRequestException('That term belongs to a different academic year');
+    }
+    const classes: any[] = await this.db.query(
+      `SELECT c.id, c.name, pl.id AS p_level_id, pl.name AS p_level_name,
+              (SELECT COUNT(*)::int FROM students st
+                 WHERE st.current_class_id = c.id AND st.status::text <> 'transferred') AS student_count,
+              (SELECT COUNT(*)::int FROM report_cards rc
+                 JOIN students st ON st.id = rc.student_id
+                 WHERE rc.class_id = c.id AND rc.kind = $2 AND rc.scope = 'promotion' AND rc.academic_year_id = $1
+                   AND rc.term_id IS NOT DISTINCT FROM $3::int
+                   AND st.current_class_id = c.id AND st.status::text <> 'transferred') AS generated_count
+       FROM classes c
+       JOIN p_levels pl ON pl.id = c.p_level_id
+       WHERE pl.academic_year_id = $1 AND c.status = 'active' AND c.distributed_at IS NOT NULL
+       ORDER BY pl.name ASC, c.name ASC`,
+      [year.id, printed, this.yearScoped(printed) ? null : termId ?? null],
+    );
+    const groups = new Map<number, {
+      p_level_id: number; label: string; streams: string[]; student_count: number; generated_count: number;
+    }>();
+    for (const row of classes) {
+      if (!isPromotionLevel(row.p_level_name)) continue;
+      const current = groups.get(row.p_level_id) ?? {
+        p_level_id: row.p_level_id,
+        label: promotionLabel(row.p_level_name),
+        streams: [],
+        student_count: 0,
+        generated_count: 0,
+      };
+      current.streams.push(row.name);
+      current.student_count += Number(row.student_count);
+      current.generated_count += Number(row.generated_count);
+      groups.set(row.p_level_id, current);
+    }
+    return { promotions: [...groups.values()] };
+  }
+
+  async previewPromotion(pLevelId: number, kind: ReportKind, termId?: number) {
+    await this.ensureReportScope();
+    const printed = this.assertKind(kind);
+    if (printed === 'nursery') throw new BadRequestException('Nursery classes are not a unified promotion');
+    const built = await this.buildPromotion(pLevelId, printed, termId);
+    const ids = built.students.map((s) => s.student_id);
+    const stored: any[] = ids.length
+      ? await this.db.query(
+          `SELECT student_id, generated_at FROM report_cards
+           WHERE student_id = ANY($1) AND kind = $2 AND scope = 'promotion' AND term_id IS NOT DISTINCT FROM $3::int`,
+          [ids, printed, this.yearScoped(printed) ? null : termId ?? null],
+        )
+      : [];
+    const generatedAt = new Map(stored.map((r) => [r.student_id, r.generated_at]));
+    return {
+      ...built,
+      students: built.students.map((s) => ({ ...s, generated_at: generatedAt.get(s.student_id) ?? null })),
+    };
+  }
+
+  async cardsPromotion(pLevelId: number, kind: ReportKind, termId?: number) {
+    await this.ensureReportScope();
+    const printed = this.assertKind(kind);
+    const level = await this.loadPromotionLevel(pLevelId);
+    const rows: any[] = await this.db.query(
+      `SELECT rc.id, rc.student_id, rc.payload, rc.generated_at, rc.position
+       FROM report_cards rc
+       JOIN students st ON st.id = rc.student_id
+       JOIN classes c ON c.id = st.current_class_id
+       WHERE c.p_level_id = $1 AND rc.kind = $2 AND rc.scope = 'promotion'
+         AND rc.term_id IS NOT DISTINCT FROM $3::int
+         AND st.status::text <> 'transferred'
+       ORDER BY rc.position ASC NULLS LAST, st.name ASC`,
+      [pLevelId, printed, this.yearScoped(printed) ? null : termId ?? null],
+    );
+    return {
+      class: { id: level.id, label: promotionLabel(level.name) },
+      kind: printed,
+      cards: rows.map((r) => ({ ...r.payload, id: r.id, generated_at: r.generated_at })),
+    };
+  }
+
+  async generatePromotion(
+    dto: { p_level_id: number; kind: ReportKind; term_id?: number; student_ids?: number[]; confirm_incomplete: boolean },
+    user: User,
+  ) {
+    await this.ensureReportScope();
+    const printed = this.assertKind(dto.kind);
+    if (printed === 'nursery') throw new BadRequestException('Nursery classes are not a unified promotion');
+    const termId = this.yearScoped(printed) ? undefined : dto.term_id;
+    const built = await this.buildPromotion(dto.p_level_id, printed, termId);
+    const blocking = built.issues.filter((i) => i.level === 'blocking');
+    if (blocking.length) {
+      throw new BadRequestException(`Reports cannot be generated: ${blocking.map((i) => i.message).join('; ')}`);
+    }
+    let chosen = built.students;
+    if (dto.student_ids && dto.student_ids.length) {
+      const byId = new Map(built.students.map((s) => [s.student_id, s]));
+      const outside = dto.student_ids.filter((id) => !byId.has(id));
+      if (outside.length) {
+        throw new BadRequestException(`${outside.length} selected pupil${outside.length === 1 ? ' is' : 's are'} not in this promotion`);
+      }
+      chosen = dto.student_ids.map((id) => byId.get(id)!);
+    }
+    if (!chosen.length) throw new BadRequestException('Select at least one pupil');
+    const flagged = chosen.filter((s) => s.flagged_count > 0).length;
+    const warnings = built.issues.filter((i) => i.level === 'warning').length;
+    if ((flagged || warnings) && !dto.confirm_incomplete) {
+      throw new BadRequestException(
+        `${flagged} report${flagged === 1 ? ' has' : 's have'} blank cells and there ${warnings === 1 ? 'is 1 warning' : `are ${warnings} warnings`}. Review them and confirm to generate anyway.`,
+      );
+    }
+    const named = await this.db.query(`SELECT name FROM users WHERE id = $1`, [user.id]);
+    const generatedBy = named[0]?.name ?? null;
+    const yearId: number = built.header.class.p_level_id
+      ? (await this.loadPromotionLevel(dto.p_level_id)).academic_year_id
+      : 0;
+
+    await this.db.transaction(async (manager) => {
+      for (const s of chosen) {
+        const payload = {
+          header: built.header,
+          student: { id: s.student_id, name: s.name, student_id_number: s.student_id_number },
+          subjects: s.subjects,
+          nursery: s.nursery,
+          conduct: (s as any).conduct ?? null,
+          observation: (s as any).observation ?? null,
+          verdict: (s as any).verdict ?? null,
+          term_positions: (s as any).term_positions ?? null,
+          term_percentages: (s as any).term_percentages ?? null,
+          conducts: (s as any).conducts ?? null,
+          observations: (s as any).observations ?? null,
+          total: s.total,
+          max_total: s.max_total,
+          percentage: s.percentage,
+          position: s.position,
+          class_size: s.class_size,
+          flagged_count: s.flagged_count,
+          flags: s.flags,
+          generated_by: generatedBy,
+        };
+        await manager.query(
+          `INSERT INTO report_cards
+             (student_id, class_id, academic_year_id, term_id, kind, scope, payload, flagged_count,
+              total, max_total, percentage, position, class_size, generated_by, generated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
+           ON CONFLICT (student_id, kind, academic_year_id, COALESCE(term_id, 0), scope)
+           DO UPDATE SET class_id = EXCLUDED.class_id, payload = EXCLUDED.payload,
+             flagged_count = EXCLUDED.flagged_count, total = EXCLUDED.total,
+             max_total = EXCLUDED.max_total, percentage = EXCLUDED.percentage,
+             position = EXCLUDED.position, class_size = EXCLUDED.class_size,
+             generated_by = EXCLUDED.generated_by, generated_at = now()`,
+          [
+            s.student_id, s.class_id, yearId, termId ?? null, printed, 'promotion', JSON.stringify(payload),
+            s.flagged_count, s.total, s.max_total, s.percentage, s.position, s.class_size, user.id,
+          ],
+        );
+      }
+    });
+
+    return {
+      generated: chosen.length,
+      flagged,
+      message: `Generated ${chosen.length} unified ${KIND_LABELS[printed].toLowerCase()} report${chosen.length === 1 ? '' : 's'} for the ${built.header.class.label} promotion`,
+    };
+  }
+
+  private async loadPromotionLevel(pLevelId: number) {
+    const rows: any[] = await this.db.query(
+      `SELECT pl.id, pl.name, pl.academic_year_id, ay.name AS academic_year_name
+       FROM p_levels pl
+       JOIN academic_years ay ON ay.id = pl.academic_year_id
+       WHERE pl.id = $1`,
+      [pLevelId],
+    );
+    if (!rows.length) throw new NotFoundException('Level not found');
+    const active = await this.activeYear();
+    if (!active || rows[0].academic_year_id !== active.id) {
+      throw new BadRequestException('That level is not in the active academic year');
+    }
+    if (!isPromotionLevel(rows[0].name)) {
+      throw new BadRequestException('Unified class is for P5 and P6');
+    }
+    return rows[0];
+  }
+
+  private async buildPromotion(pLevelId: number, kind: 'mid_term' | 'end_of_term' | 'end_of_year', termId?: number) {
+    const level = await this.loadPromotionLevel(pLevelId);
+    const classes: any[] = await this.db.query(
+      `SELECT id, name FROM classes
+       WHERE p_level_id = $1 AND status = 'active' AND distributed_at IS NOT NULL
+       ORDER BY name ASC`,
+      [pLevelId],
+    );
+    if (!classes.length) throw new BadRequestException('This promotion has no classes yet');
+    const parts = [];
+    for (const row of classes) {
+      const built = await this.buildClass(row.id, kind, termId);
+      parts.push({ classId: row.id, stream: row.name, label: built.header.class.label, built });
+    }
+    const issues = mergePromotionIssues(parts.map((part) => ({
+      label: part.label,
+      issues: part.built.issues,
+      studentCount: part.built.students.length,
+    })));
+    const students = parts.flatMap((part) => part.built.students.map((student) => ({
+      ...student,
+      class_id: part.classId,
+      home_class: part.label,
+    })));
+    if (students.length) applyPromotionRanks(students, kind);
+    const ranked = sortByPlace(students);
+    const sample = parts.find((part) => part.built.students.length)?.built ?? parts[0].built;
+    const streams = parts.filter((part) => part.built.students.length).map((part) => part.stream);
+    return {
+      header: {
+        ...sample.header,
+        promotion: true,
+        streams,
+        class: {
+          ...sample.header.class,
+          id: level.id,
+          label: promotionLabel(level.name),
+          p_level: level.name,
+          p_level_id: level.id,
+        },
+        class_teacher: null,
+      },
+      issues,
+      can_generate: !issues.some((issue) => issue.level === 'blocking'),
+      students: ranked,
     };
   }
 

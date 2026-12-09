@@ -44,6 +44,34 @@ export class ReportQueryDto {
   term_id?: number;
 }
 
+export class GeneratePromotionDto {
+  @IsInt()
+  @Min(1)
+  @Max(RULES.ID_MAX)
+  p_level_id: number;
+
+  @IsIn(['mid_term', 'end_of_term', 'end_of_year'], { message: 'Choose the mid-term, the end of term, or the annual report' })
+  kind: ReportKind;
+
+  @ValidateIf((o) => o.kind === 'mid_term' || o.kind === 'end_of_term')
+  @IsInt(TERM_MESSAGE)
+  @Min(1, TERM_MESSAGE)
+  @Max(RULES.ID_MAX, TERM_MESSAGE)
+  term_id?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(RULES.ROSTER_MAX)
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(RULES.ID_MAX, { each: true })
+  student_ids?: number[];
+
+  @IsBoolean()
+  confirm_incomplete: boolean;
+}
+
 export class GenerateReportsDto {
   @IsInt()
   @Min(1)

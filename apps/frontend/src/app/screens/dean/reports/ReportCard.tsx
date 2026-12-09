@@ -37,6 +37,8 @@ export interface ReportHeader {
   areas?: { code: string; title: string; subjects: { code: string; name: string }[] }[];
   class: { id: number; label: string; p_level: string; p_level_id: number; band: string | null };
   class_teacher: string | null;
+  promotion?: boolean;
+  streams?: string[];
 }
 export interface CardData {
   header: ReportHeader;
